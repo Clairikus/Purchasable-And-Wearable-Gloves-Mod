@@ -40,6 +40,9 @@ local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
 local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
 local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
+-- Discovery: logs what the player is looking at (the game's own buy prompts in
+-- stores) so the accessory displays can be found in every store. Turn off once done.
+local DISCOVERY = true
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
 local SETUP_PRESS = "DPAD_UP" -- ... and press this
@@ -879,6 +882,43 @@ local function keep_prompt(ped: string)
     prompt_id, place = id, here
 end
 
+-- Discovery --------------------------------------------------------------------------
+
+local seen_target = ""
+local discovery_wait = 0
+local function discover(dt: number, ped: string)
+    discovery_wait -= dt
+    if discovery_wait > 0 then
+        return
+    end
+    discovery_wait = 0.5
+    local target: any = nil
+    local ok, t = pcall(vise.native.call, "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32->h", 0)
+    if ok and type(t) == "string" and vise.native.handle_valid(t) then
+        target = t
+    else
+        ok, t = pcall(vise.native.call, "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "h->h", ped)
+        if ok and type(t) == "string" and vise.native.handle_valid(t) then
+            target = t
+        end
+    end
+    if target == nil then
+        return
+    end
+    local model = call("ENTITY::GET_ENTITY_MODEL", "h->u64", target)
+    local x, y, z = position(target)
+    local heading = call("ENTITY::GET_ENTITY_HEADING", "h->f32", target)
+    local px, py, pz = position(ped)
+    local interior = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+    local key = tostring(model) .. string.format("%.1f%.1f", x or 0, y or 0)
+    if key == seen_target then
+        return
+    end
+    seen_target = key
+    log(string.format("looking at model %s at %.2f, %.2f, %.2f heading %.3f; player at %.2f, %.2f, %.2f; interior %s",
+        tostring(model), x or 0, y or 0, z or 0, heading or 0, px or 0, py or 0, pz or 0, tostring(interior)))
+end
+
 -- Main ---------------------------------------------------------------------------------
 
 if not vise.native.available() then
@@ -953,6 +993,9 @@ vise.on_tick(function(dt: number)
             open_menu({ where = "setup", level = "kinds", kinds = {}, page = 1, rows = {} })
         end
 
+        if DISCOVERY then
+            discover(dt, ped)
+        end
         keep_prompt(ped)
         if prompt_id ~= nil and place ~= nil and menu == nil and Prompt.pressed(prompt_id) then
             open_place(place.where, place.tier)
