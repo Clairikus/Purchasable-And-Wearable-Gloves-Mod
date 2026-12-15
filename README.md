@@ -45,8 +45,7 @@ against 10 known positions (within about 10 m). Once you are inside (the game pu
 interior), the mod looks round you for the store's staff (the game's clothing shopkeeper models)
 and puts the prompt on the counter in front of the cashiers: the staff member with most
 colleagues near them, between them and the nearest one. A store with none of those models uses
-any other service staff it finds (not security). Until it finds someone, the prompt is where
-you walked in.
+any other service staff it finds (not security). A store where it finds no staff has no prompt.
 
 To pin it somewhere else instead, such as next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
 and press **d-pad up** (controller). Pick **Gloves Next To Hats** from the list that opens. The

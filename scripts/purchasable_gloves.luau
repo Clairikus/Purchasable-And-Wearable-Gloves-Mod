@@ -1288,7 +1288,7 @@ local function look_for_counter(store_name: string, ped: string, px: number, py:
         end
         if search.probes == 2 * side * side and search.count == 0 and not search.said_none then
             search.said_none = true
-            log(string.format("no cashier seen in %s yet; the prompt stays where you came in", store_name))
+            log(string.format("no staff seen in %s yet; no prompt there", store_name))
         end
     end
 end
@@ -1325,11 +1325,8 @@ local function find_place(ped: string): Place?
         return { where = "store", tier = store.tier, id = string.format("%s counter %.0f %.0f", store.name, c.x, c.y),
             x = c.x, y = c.y, z = c.z }
     end
-    -- until then, where the player came in
-    if place ~= nil and place.id == store.name then
-        return place
-    end
-    return { where = "store", tier = store.tier, id = store.name, x = x, y = y, z = z }
+    -- no counter found (yet): no prompt in this store
+    return nil
 end
 
 -- Logs the nearest store when it changes, to check the store positions.
