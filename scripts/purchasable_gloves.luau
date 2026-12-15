@@ -35,7 +35,7 @@ local UI = require("ui_kit")
 
 -- Settings ------------------------------------------------------------------
 
-local STORE_RADIUS = 12 -- metres from a store's middle that count as inside it
+local STORE_RADIUS = 25 -- metres from a store's middle to look for it (the positions are off by up to ~15 m)
 local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
 local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
 local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
@@ -934,6 +934,11 @@ local function find_place(ped: string): Place?
             return nil
         end
     end
+    -- only once the player is inside the building (the game puts them in an interior)
+    local interior = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+    if type(interior) ~= "number" or interior == 0 then
+        return nil
+    end
     -- the prompt stays where the player came in
     if place ~= nil and place.id == store.name then
         return place
@@ -949,11 +954,14 @@ local function say_nearest(ped: string)
         return
     end
     local s, d = nearest_store(x, y, 80)
-    local said = if s then s.name else ""
+    local ok1, i1 = pcall(vise.native.call, "INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+    local ok2, i2 = pcall(vise.native.call, "INTERIOR::GET_ROOM_KEY_FROM_ENTITY", "h->u32", ped)
+    local said = (if s then s.name else "") .. "|" .. tostring(i1) .. "|" .. tostring(i2)
     if said ~= near_said then
         near_said = said
         if s then
-            log(string.format("near %s (%.0f m from its middle; player at %.1f, %.1f)", s.name, d, x, y))
+            log(string.format("near %s (%.0f m from its middle; player at %.1f, %.1f); interior %s %s, room %s %s",
+                s.name, d, x, y, tostring(ok1), tostring(i1), tostring(ok2), tostring(i2)))
         end
     end
 end
