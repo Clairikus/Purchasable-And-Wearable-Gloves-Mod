@@ -54,7 +54,6 @@ local MORE = "More"
 local OWNED = "Owned"
 local WEARING = "Wearing"
 local NO_MONEY = "You can't afford these."
-local NO_FIT = "These don't fit."
 local NONE_OWNED = "You don't own any gloves."
 
 local KIND_NAMES: { [string]: string } = {
@@ -161,140 +160,141 @@ local STORES: { { name: string, tier: string, x: number, y: number } } = {
 -- tools/make_gloves_data.py. variant + item is the piece the game puts on; the
 -- model and outfit are one ped that wears it, so the game loads it. fits: J/L
 -- when Jason / Lucia wear that pair somewhere in the game (sure to fit them).
+-- body: M / F for the hands every model wearing it has (no pair is worn by both).
 
 type Glove = {
     kind: string, num: string, variant: string, item: string,
-    model: string, outfit: number, fits: string,
+    model: string, outfit: number, fits: string, body: string,
     key: string?, name: string?, price: number?,
 }
 
 -- GLOVES BEGIN
 local GLOVES: { Glove } = {
-    { kind = "work", num = "1A", variant = "44E21C90", item = "20F4D4A8", model = "player_story000_01", outfit = 0x5500F445, fits = "J" },
-    { kind = "work", num = "1B", variant = "4C281F72", item = "20F4D4A8", model = "s_m_x_aa_constructionworker_00", outfit = 0xC3CF4581, fits = "J" },
-    { kind = "work", num = "1C", variant = "664D2E1F", item = "20F4D4A8", model = "ag_beu_m_00", outfit = 0xBC64BE1E, fits = "J" },
-    { kind = "work", num = "2A", variant = "44E21C90", item = "343AB304", model = "a_m_x_aa_recreationalhunters_casual_mixed_mid_00", outfit = 0xDC7E739B, fits = "J" },
-    { kind = "work", num = "2B", variant = "4C281F72", item = "343AB304", model = "player_story000_01", outfit = 0x4529D5A9, fits = "J" },
-    { kind = "work", num = "2C", variant = "664D2E1F", item = "343AB304", model = "ie_smgrb_robbers_m_00", outfit = 0xD0DAA99A, fits = "J" },
-    { kind = "work", num = "3", variant = "44E21C90", item = "E981162F", model = "player_story000_00", outfit = 0x86886CB5, fits = "L" },
-    { kind = "work", num = "4A", variant = "44E21C90", item = "02464627", model = "cmp_weedg_m_01", outfit = 0x6B185D8A, fits = "" },
-    { kind = "work", num = "4B", variant = "4C281F72", item = "02464627", model = "csc_trh_plane_m_01", outfit = 0x880A4F82, fits = "" },
-    { kind = "work", num = "4C", variant = "664D2E1F", item = "02464627", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0xDC7E739B, fits = "" },
-    { kind = "work", num = "5", variant = "6FA34840", item = "0546F11A", model = "m_bil_fun_f_00", outfit = 0x2FCF2C45, fits = "" },
-    { kind = "work", num = "6", variant = "664D2E1F", item = "21F175E4", model = "cs_cisco_billysgang", outfit = 0x689F06D3, fits = "" },
-    { kind = "work", num = "7A", variant = "44E21C90", item = "3D90FE45", model = "m_mny_escrt_m_01", outfit = 0xF8844425, fits = "" },
-    { kind = "work", num = "7B", variant = "664D2E1F", item = "3D90FE45", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0xE7640CAA, fits = "" },
-    { kind = "work", num = "8", variant = "44E21C90", item = "42A953CC", model = "s_f_x_aa_dockworker_00", outfit = 0x13B56228, fits = "" },
-    { kind = "work", num = "9A", variant = "44E21C90", item = "72F0A131", model = "s_f_x_aa_dockworker_00", outfit = 0xEA5E0F7A, fits = "" },
-    { kind = "work", num = "9B", variant = "779DD32B", item = "72F0A131", model = "s_f_x_aa_genmech_00", outfit = 0x5B7D71B7, fits = "" },
-    { kind = "work", num = "10A", variant = "44E21C90", item = "AB968FE3", model = "com_kbos_colat_f_00", outfit = 0x67009673, fits = "" },
-    { kind = "work", num = "10B", variant = "779DD32B", item = "AB968FE3", model = "cmp_weedg_f_01", outfit = 0xFB00CD67, fits = "" },
-    { kind = "work", num = "11A", variant = "44E21C90", item = "ABCB91F1", model = "s_f_x_aa_factoryworker_00", outfit = 0x13B56228, fits = "" },
-    { kind = "work", num = "11B", variant = "779DD32B", item = "ABCB91F1", model = "s_f_x_aa_genmech_00", outfit = 0xEA5E0F7A, fits = "" },
-    { kind = "work", num = "12", variant = "44E21C90", item = "BBEA718D", model = "cs_andrea", outfit = 0x0E1841E2, fits = "" },
-    { kind = "work", num = "13A", variant = "44E21C90", item = "D71FF531", model = "cs_sparky", outfit = 0xBF946768, fits = "" },
-    { kind = "work", num = "13B", variant = "4C281F72", item = "D71FF531", model = "csc_eco_frack_m_00", outfit = 0xB0588C88, fits = "" },
-    { kind = "work", num = "13C", variant = "6FA34840", item = "D71FF531", model = "s_m_x_aa_municipalworker_00", outfit = 0x67FB0A96, fits = "" },
-    { kind = "work", num = "14A", variant = "44E21C90", item = "E0D69885", model = "csc_stu_party_f_00", outfit = 0xA4A2E041, fits = "" },
-    { kind = "work", num = "14B", variant = "779DD32B", item = "E0D69885", model = "s_f_x_aa_factoryworker_00", outfit = 0x4D85D5C8, fits = "" },
-    { kind = "work", num = "15A", variant = "44E21C90", item = "EAF9D04F", model = "cs_felipe", outfit = 0x24881A84, fits = "" },
-    { kind = "work", num = "15B", variant = "4C281F72", item = "EAF9D04F", model = "csc_eco_frack_m_00", outfit = 0x7A1C2010, fits = "" },
-    { kind = "work", num = "15C", variant = "844B8C92", item = "EAF9D04F", model = "s_m_x_aa_farmworkermigrant_00", outfit = 0x3EBC3B59, fits = "" },
-    { kind = "work", num = "15D", variant = "B8CCC339", item = "EAF9D04F", model = "m_air_scope_m_00", outfit = 0x8C8722F2, fits = "" },
-    { kind = "disposable", num = "1A", variant = "31F79A64", item = "17A43EEA", model = "cs_nicole", outfit = 0x33C4226A, fits = "L" },
-    { kind = "disposable", num = "1B", variant = "44E21C90", item = "17A43EEA", model = "player_story000_00", outfit = 0xD6E20159, fits = "L" },
-    { kind = "disposable", num = "2A", variant = "44E21C90", item = "3D087751", model = "player_story000_01", outfit = 0xF9102008, fits = "J" },
-    { kind = "disposable", num = "2B", variant = "6FA34840", item = "3D087751", model = "s_m_x_aa_barstaff_00", outfit = 0x13B56228, fits = "J" },
-    { kind = "disposable", num = "3", variant = "44E21C90", item = "8C8642BF", model = "player_story000_01", outfit = 0xF4872744, fits = "J" },
-    { kind = "disposable", num = "4A", variant = "44E21C90", item = "C0310122", model = "m_bil_pent_outro_m_00", outfit = 0x689B0011, fits = "" },
-    { kind = "disposable", num = "4B", variant = "B8CCC339", item = "C0310122", model = "m_bil_pent_outro_m_00", outfit = 0x675AFD91, fits = "" },
-    { kind = "disposable", num = "5", variant = "44E21C90", item = "F5F4FF48", model = "cs_emelda", outfit = 0x31979DC0, fits = "" },
-    { kind = "chemical", num = "1", variant = "44E21C90", item = "245E8B26", model = "player_story000_00", outfit = 0x4D17729A, fits = "L" },
-    { kind = "chemical", num = "2", variant = "44E21C90", item = "44DEC54B", model = "player_story000_01", outfit = 0x4D17729A, fits = "J" },
-    { kind = "chemical", num = "3A", variant = "44E21C90", item = "FE616FDA", model = "cs_danny", outfit = 0xC0E40E55, fits = "" },
-    { kind = "chemical", num = "3B", variant = "6FA34840", item = "FE616FDA", model = "cti_deal_rckc_m_00", outfit = 0x2782689E, fits = "" },
-    { kind = "heatresistant", num = "1", variant = "44E21C90", item = "9178CCD2", model = "cs_fire_marshal", outfit = 0x3F4D392B, fits = "" },
-    { kind = "casual", num = "1", variant = "44E21C90", item = "33C3FD8B", model = "cs_hotel_widow", outfit = 0xB72165EA, fits = "" },
-    { kind = "casual", num = "2", variant = "44E21C90", item = "3EB23070", model = "cs_bledar", outfit = 0x028C434D, fits = "" },
-    { kind = "casual", num = "3A", variant = "2DB575F0", item = "4146E0E7", model = "cs_nate_bozer", outfit = 0x9D7102D0, fits = "" },
-    { kind = "casual", num = "3B", variant = "44E21C90", item = "4146E0E7", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x2D7117FB, fits = "" },
-    { kind = "casual", num = "4A", variant = "2DB575F0", item = "4DFCD613", model = "cs_nate_bozer", outfit = 0xCE55A4F5, fits = "" },
-    { kind = "casual", num = "4B", variant = "44E21C90", item = "4DFCD613", model = "a_m_y_aa_cyclist_sport_mixed_mid_00", outfit = 0xAB2E90FC, fits = "" },
-    { kind = "casual", num = "5", variant = "44E21C90", item = "A3613488", model = "cs_nastydimez_roxyrashad", outfit = 0x37172290, fits = "" },
-    { kind = "casual", num = "6", variant = "44E21C90", item = "DD7EAB83", model = "a_m_x_aa_criminalcitycrime_casual_mixed_mid_00", outfit = 0x13B56228, fits = "" },
-    { kind = "casual", num = "7", variant = "44E21C90", item = "F4091F68", model = "cs_andres_deleon", outfit = 0x852B046D, fits = "" },
-    { kind = "casual", num = "8A", variant = "44E21C90", item = "FBBACCDB", model = "a_f_o_aa_cyclist_sports_mixed_mid_00", outfit = 0xEA5E0F7A, fits = "" },
-    { kind = "casual", num = "8B", variant = "6FA34840", item = "FBBACCDB", model = "cs_nastydimez_baelux", outfit = 0x95CEA1D2, fits = "" },
-    { kind = "tactical", num = "1", variant = "44E21C90", item = "4615F86C", model = "player_story000_00", outfit = 0xC7EEB79B, fits = "L" },
-    { kind = "tactical", num = "2A", variant = "44E21C90", item = "7B3DC03D", model = "player_story000_01", outfit = 0x9572F367, fits = "J" },
-    { kind = "tactical", num = "2B", variant = "4C281F72", item = "7B3DC03D", model = "cs_kevin_kueh", outfit = 0x4EA7AEA0, fits = "J" },
-    { kind = "tactical", num = "2C", variant = "C8773C72", item = "7B3DC03D", model = "ie_ha_m_00", outfit = 0x218A6646, fits = "J" },
-    { kind = "tactical", num = "3A", variant = "44E21C90", item = "89174C8C", model = "player_story000_01", outfit = 0xCB3500B6, fits = "J" },
-    { kind = "tactical", num = "3B", variant = "4C281F72", item = "89174C8C", model = "g_m_m_cmp_grlab_00", outfit = 0x67FB0A96, fits = "J" },
-    { kind = "tactical", num = "4", variant = "44E21C90", item = "A10F972C", model = "player_story000_00", outfit = 0xCB3500B6, fits = "L" },
-    { kind = "tactical", num = "5A", variant = "44E21C90", item = "D160CBA6", model = "m_bil_pick_f_01", outfit = 0x4AAD842A, fits = "L" },
-    { kind = "tactical", num = "5B", variant = "4C281F72", item = "D160CBA6", model = "player_story000_00", outfit = 0x676F8D21, fits = "L" },
-    { kind = "tactical", num = "6A", variant = "44E21C90", item = "E3305E00", model = "player_story000_01", outfit = 0x6D85B299, fits = "J" },
-    { kind = "tactical", num = "6B", variant = "4C281F72", item = "E3305E00", model = "player_story000_01", outfit = 0xBAD34D33, fits = "J" },
-    { kind = "tactical", num = "7A", variant = "44E21C90", item = "E91B96F1", model = "player_story000_00", outfit = 0x9572F367, fits = "L" },
-    { kind = "tactical", num = "7B", variant = "4C281F72", item = "E91B96F1", model = "m_bil_pick_f_02", outfit = 0x3BD52E3B, fits = "L" },
-    { kind = "tactical", num = "8", variant = "44E21C90", item = "2C895192", model = "g_f_m_fap_02", outfit = 0x4D85D5C8, fits = "" },
-    { kind = "tactical", num = "9A", variant = "44E21C90", item = "39B90033", model = "cs_francisco_delgado", outfit = 0x79EB548C, fits = "" },
-    { kind = "tactical", num = "9B", variant = "4C281F72", item = "39B90033", model = "cs_bret_vogel", outfit = 0x664FC136, fits = "" },
-    { kind = "tactical", num = "10", variant = "4C281F72", item = "5D23DFDE", model = "m_mny_party_m_01", outfit = 0x0AF85967, fits = "" },
-    { kind = "tactical", num = "11A", variant = "44E21C90", item = "78A5AA26", model = "cs_camila_fuentes", outfit = 0xEC9D9B53, fits = "" },
-    { kind = "tactical", num = "11B", variant = "4C281F72", item = "78A5AA26", model = "g_f_m_fap_02", outfit = 0x67FB0A96, fits = "" },
-    { kind = "tactical", num = "12A", variant = "44E21C90", item = "90B6AE31", model = "cs_luis", outfit = 0x559B3BAE, fits = "" },
-    { kind = "tactical", num = "12B", variant = "4C281F72", item = "90B6AE31", model = "cs_kordell_grant", outfit = 0x9C631EDA, fits = "" },
-    { kind = "tactical", num = "12C", variant = "6FA34840", item = "90B6AE31", model = "ie_gange_m_01", outfit = 0xEC2B0C4F, fits = "" },
-    { kind = "tactical", num = "13A", variant = "44E21C90", item = "9BA03E4D", model = "cs_jermaine_dukes", outfit = 0xAB2E90FC, fits = "" },
-    { kind = "tactical", num = "13B", variant = "4C281F72", item = "9BA03E4D", model = "cs_dardan", outfit = 0x028C434D, fits = "" },
-    { kind = "tactical", num = "13C", variant = "6FA34840", item = "9BA03E4D", model = "g_m_m_polillanegra_02", outfit = 0xDC7E739B, fits = "" },
-    { kind = "tactical", num = "14A", variant = "44E21C90", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0x5B7D71B7, fits = "" },
-    { kind = "tactical", num = "14B", variant = "4C281F72", item = "CB6F3EFA", model = "cs_dirtycop_02", outfit = 0x1E1D1AA1, fits = "" },
-    { kind = "tactical", num = "14C", variant = "C8773C72", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0xEA5E0F7A, fits = "" },
-    { kind = "tactical", num = "15A", variant = "44E21C90", item = "D201C70C", model = "g_m_m_fap_02", outfit = 0x3F4D392B, fits = "" },
-    { kind = "tactical", num = "15B", variant = "4C281F72", item = "D201C70C", model = "g_m_m_polillanegra_02", outfit = 0xD19CE11C, fits = "" },
-    { kind = "tactical", num = "16A", variant = "44E21C90", item = "DAD60A57", model = "cs_raul", outfit = 0xC341AC36, fits = "" },
-    { kind = "tactical", num = "16B", variant = "4C281F72", item = "DAD60A57", model = "g_m_m_fap_00", outfit = 0x5B7D71B7, fits = "" },
-    { kind = "tactical", num = "17", variant = "4C281F72", item = "FB605AF8", model = "m_mny_kidnp_f_00", outfit = 0xE6786FFB, fits = "" },
-    { kind = "wrap", num = "1", variant = "6FA34840", item = "97B8AB9E", model = "cs_karim", outfit = 0x85FE46DD, fits = "" },
-    { kind = "wrap", num = "2", variant = "6FA34840", item = "BE26785D", model = "cs_kyle", outfit = 0x58C077C4, fits = "" },
-    { kind = "novelty", num = "1", variant = "44E21C90", item = "13CD142B", model = "cs_raina_koleva", outfit = 0xF82D26C9, fits = "" },
-    { kind = "novelty", num = "2", variant = "44E21C90", item = "23A0040F", model = "ag_beu_m_00", outfit = 0xA90E5D0C, fits = "" },
-    { kind = "sports", num = "1", variant = "44E21C90", item = "244B45C4", model = "player_story000_00", outfit = 0xE2A9F65B, fits = "L" },
-    { kind = "sports", num = "2", variant = "44E21C90", item = "994934AD", model = "player_story000_01", outfit = 0x4FD45855, fits = "J" },
-    { kind = "sports", num = "3A", variant = "30F6AE8B", item = "BE0CA13F", model = "player_story000_01", outfit = 0xD05A134E, fits = "J" },
-    { kind = "sports", num = "3B", variant = "44E21C90", item = "BE0CA13F", model = "player_story000_01", outfit = 0x345A3F57, fits = "J" },
-    { kind = "sports", num = "4", variant = "44E21C90", item = "CAAE4E2B", model = "player_story000_01", outfit = 0xD0F752F6, fits = "J" },
-    { kind = "sports", num = "5A", variant = "44E21C90", item = "CFEC6B4A", model = "a_f_x_aa_mountainbiker_sport_mixed_mid_00", outfit = 0xDC7E739B, fits = "L" },
-    { kind = "sports", num = "5B", variant = "4C281F72", item = "CFEC6B4A", model = "player_story000_00", outfit = 0xD05A134E, fits = "L" },
-    { kind = "sports", num = "6A", variant = "44E21C90", item = "EE156D7E", model = "player_story000_00", outfit = 0x77CF39E1, fits = "L" },
-    { kind = "sports", num = "6B", variant = "4C281F72", item = "EE156D7E", model = "player_story000_00", outfit = 0x411FCF09, fits = "L" },
-    { kind = "sports", num = "7A", variant = "44E21C90", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0x5B4BF3B0, fits = "" },
-    { kind = "sports", num = "7B", variant = "4C281F72", item = "084397D7", model = "cs_ricky_miller", outfit = 0x559B3BAE, fits = "" },
-    { kind = "sports", num = "7C", variant = "6FA34840", item = "084397D7", model = "a_m_o_aa_golfer_sport_mixed_mid_00", outfit = 0xD19CE11C, fits = "" },
-    { kind = "sports", num = "7D", variant = "B8CCC339", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0xCE8DD7BA, fits = "" },
-    { kind = "sports", num = "8A", variant = "44E21C90", item = "16E124A7", model = "a_f_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x4A2A516D, fits = "" },
-    { kind = "sports", num = "8B", variant = "4C281F72", item = "16E124A7", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0xDC7E739B, fits = "" },
-    { kind = "sports", num = "9", variant = "44E21C90", item = "18AFB80A", model = "cs_papa_audacity", outfit = 0x4F4B1B39, fits = "" },
-    { kind = "sports", num = "10", variant = "44E21C90", item = "2CA024C0", model = "cs_brittney_billysgang", outfit = 0x31979DC0, fits = "" },
-    { kind = "sports", num = "11", variant = "44E21C90", item = "3C8B930D", model = "cs_chart_bestman", outfit = 0x62A9456B, fits = "" },
-    { kind = "sports", num = "12", variant = "44E21C90", item = "515987EA", model = "cs_ian_billysgang", outfit = 0x31979DC0, fits = "" },
-    { kind = "sports", num = "13A", variant = "30F6AE8B", item = "53A416EA", model = "cs_ej_billysgang", outfit = 0x559B3BAE, fits = "" },
-    { kind = "sports", num = "13B", variant = "44E21C90", item = "53A416EA", model = "cs_ricky_billysgang", outfit = 0x689F06D3, fits = "" },
-    { kind = "sports", num = "14A", variant = "30F6AE8B", item = "6B654C49", model = "cs_amb_race_organizer", outfit = 0x5D1389F0, fits = "" },
-    { kind = "sports", num = "14B", variant = "44E21C90", item = "6B654C49", model = "a_m_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x30799ED4, fits = "" },
-    { kind = "sports", num = "15A", variant = "44E21C90", item = "759BB6B6", model = "cs_brittney_billysgang", outfit = 0xC9740EEC, fits = "" },
-    { kind = "sports", num = "15B", variant = "4C281F72", item = "759BB6B6", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x4D85D5C8, fits = "" },
-    { kind = "sports", num = "16", variant = "30F6AE8B", item = "8ECC4464", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x4A2A516D, fits = "" },
-    { kind = "sports", num = "17", variant = "44E21C90", item = "8F60C264", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0xC3CF4581, fits = "" },
-    { kind = "sports", num = "18", variant = "44E21C90", item = "AE483143", model = "cs_bailey_moore", outfit = 0x559B3BAE, fits = "" },
-    { kind = "sports", num = "19", variant = "44E21C90", item = "B081EFCC", model = "cs_billy", outfit = 0xAB7DE7B5, fits = "" },
-    { kind = "sports", num = "20A", variant = "30F6AE8B", item = "C79EFA12", model = "cs_ian_billysgang", outfit = 0x689F06D3, fits = "" },
-    { kind = "sports", num = "20B", variant = "44E21C90", item = "C79EFA12", model = "a_m_x_aa_motocrossrace_sport_mixed_mid_00", outfit = 0xAB2E90FC, fits = "" },
-    { kind = "sports", num = "21A", variant = "44E21C90", item = "D047460F", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x67FB0A96, fits = "" },
-    { kind = "sports", num = "21B", variant = "4C281F72", item = "D047460F", model = "cs_sam_billysgang", outfit = 0x689F06D3, fits = "" },
+    { kind = "work", num = "1A", variant = "44E21C90", item = "20F4D4A8", model = "player_story000_01", outfit = 0x5500F445, fits = "J", body = "M" },
+    { kind = "work", num = "1B", variant = "4C281F72", item = "20F4D4A8", model = "s_m_x_aa_constructionworker_00", outfit = 0xC3CF4581, fits = "J", body = "M" },
+    { kind = "work", num = "1C", variant = "664D2E1F", item = "20F4D4A8", model = "ag_beu_m_00", outfit = 0xBC64BE1E, fits = "J", body = "M" },
+    { kind = "work", num = "2A", variant = "44E21C90", item = "343AB304", model = "a_m_x_aa_recreationalhunters_casual_mixed_mid_00", outfit = 0xDC7E739B, fits = "J", body = "M" },
+    { kind = "work", num = "2B", variant = "4C281F72", item = "343AB304", model = "player_story000_01", outfit = 0x4529D5A9, fits = "J", body = "M" },
+    { kind = "work", num = "2C", variant = "664D2E1F", item = "343AB304", model = "ie_smgrb_robbers_m_00", outfit = 0xD0DAA99A, fits = "J", body = "M" },
+    { kind = "work", num = "3", variant = "44E21C90", item = "E981162F", model = "player_story000_00", outfit = 0x86886CB5, fits = "L", body = "F" },
+    { kind = "work", num = "4A", variant = "44E21C90", item = "02464627", model = "cmp_weedg_m_01", outfit = 0x6B185D8A, fits = "", body = "M" },
+    { kind = "work", num = "4B", variant = "4C281F72", item = "02464627", model = "csc_trh_plane_m_01", outfit = 0x880A4F82, fits = "", body = "M" },
+    { kind = "work", num = "4C", variant = "664D2E1F", item = "02464627", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0xDC7E739B, fits = "", body = "M" },
+    { kind = "work", num = "5", variant = "6FA34840", item = "0546F11A", model = "m_bil_fun_f_00", outfit = 0x2FCF2C45, fits = "", body = "F" },
+    { kind = "work", num = "6", variant = "664D2E1F", item = "21F175E4", model = "cs_cisco_billysgang", outfit = 0x689F06D3, fits = "", body = "" },
+    { kind = "work", num = "7A", variant = "44E21C90", item = "3D90FE45", model = "m_mny_escrt_m_01", outfit = 0xF8844425, fits = "", body = "M" },
+    { kind = "work", num = "7B", variant = "664D2E1F", item = "3D90FE45", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0xE7640CAA, fits = "", body = "M" },
+    { kind = "work", num = "8", variant = "44E21C90", item = "42A953CC", model = "s_f_x_aa_dockworker_00", outfit = 0x13B56228, fits = "", body = "F" },
+    { kind = "work", num = "9A", variant = "44E21C90", item = "72F0A131", model = "s_f_x_aa_dockworker_00", outfit = 0xEA5E0F7A, fits = "", body = "F" },
+    { kind = "work", num = "9B", variant = "779DD32B", item = "72F0A131", model = "s_f_x_aa_genmech_00", outfit = 0x5B7D71B7, fits = "", body = "F" },
+    { kind = "work", num = "10A", variant = "44E21C90", item = "AB968FE3", model = "com_kbos_colat_f_00", outfit = 0x67009673, fits = "", body = "F" },
+    { kind = "work", num = "10B", variant = "779DD32B", item = "AB968FE3", model = "cmp_weedg_f_01", outfit = 0xFB00CD67, fits = "", body = "F" },
+    { kind = "work", num = "11A", variant = "44E21C90", item = "ABCB91F1", model = "s_f_x_aa_factoryworker_00", outfit = 0x13B56228, fits = "", body = "F" },
+    { kind = "work", num = "11B", variant = "779DD32B", item = "ABCB91F1", model = "s_f_x_aa_genmech_00", outfit = 0xEA5E0F7A, fits = "", body = "F" },
+    { kind = "work", num = "12", variant = "44E21C90", item = "BBEA718D", model = "cs_andrea", outfit = 0x0E1841E2, fits = "", body = "F" },
+    { kind = "work", num = "13A", variant = "44E21C90", item = "D71FF531", model = "cs_sparky", outfit = 0xBF946768, fits = "", body = "M" },
+    { kind = "work", num = "13B", variant = "4C281F72", item = "D71FF531", model = "csc_eco_frack_m_00", outfit = 0xB0588C88, fits = "", body = "M" },
+    { kind = "work", num = "13C", variant = "6FA34840", item = "D71FF531", model = "s_m_x_aa_municipalworker_00", outfit = 0x67FB0A96, fits = "", body = "M" },
+    { kind = "work", num = "14A", variant = "44E21C90", item = "E0D69885", model = "csc_stu_party_f_00", outfit = 0xA4A2E041, fits = "", body = "F" },
+    { kind = "work", num = "14B", variant = "779DD32B", item = "E0D69885", model = "s_f_x_aa_factoryworker_00", outfit = 0x4D85D5C8, fits = "", body = "F" },
+    { kind = "work", num = "15A", variant = "44E21C90", item = "EAF9D04F", model = "cs_felipe", outfit = 0x24881A84, fits = "", body = "M" },
+    { kind = "work", num = "15B", variant = "4C281F72", item = "EAF9D04F", model = "csc_eco_frack_m_00", outfit = 0x7A1C2010, fits = "", body = "M" },
+    { kind = "work", num = "15C", variant = "844B8C92", item = "EAF9D04F", model = "s_m_x_aa_farmworkermigrant_00", outfit = 0x3EBC3B59, fits = "", body = "M" },
+    { kind = "work", num = "15D", variant = "B8CCC339", item = "EAF9D04F", model = "m_air_scope_m_00", outfit = 0x8C8722F2, fits = "", body = "M" },
+    { kind = "disposable", num = "1A", variant = "31F79A64", item = "17A43EEA", model = "cs_nicole", outfit = 0x33C4226A, fits = "L", body = "F" },
+    { kind = "disposable", num = "1B", variant = "44E21C90", item = "17A43EEA", model = "player_story000_00", outfit = 0xD6E20159, fits = "L", body = "F" },
+    { kind = "disposable", num = "2A", variant = "44E21C90", item = "3D087751", model = "player_story000_01", outfit = 0xF9102008, fits = "J", body = "M" },
+    { kind = "disposable", num = "2B", variant = "6FA34840", item = "3D087751", model = "s_m_x_aa_barstaff_00", outfit = 0x13B56228, fits = "J", body = "M" },
+    { kind = "disposable", num = "3", variant = "44E21C90", item = "8C8642BF", model = "player_story000_01", outfit = 0xF4872744, fits = "J", body = "M" },
+    { kind = "disposable", num = "4A", variant = "44E21C90", item = "C0310122", model = "m_bil_pent_outro_m_00", outfit = 0x689B0011, fits = "", body = "M" },
+    { kind = "disposable", num = "4B", variant = "B8CCC339", item = "C0310122", model = "m_bil_pent_outro_m_00", outfit = 0x675AFD91, fits = "", body = "M" },
+    { kind = "disposable", num = "5", variant = "44E21C90", item = "F5F4FF48", model = "cs_emelda", outfit = 0x31979DC0, fits = "", body = "" },
+    { kind = "chemical", num = "1", variant = "44E21C90", item = "245E8B26", model = "player_story000_00", outfit = 0x4D17729A, fits = "L", body = "F" },
+    { kind = "chemical", num = "2", variant = "44E21C90", item = "44DEC54B", model = "player_story000_01", outfit = 0x4D17729A, fits = "J", body = "M" },
+    { kind = "chemical", num = "3A", variant = "44E21C90", item = "FE616FDA", model = "cs_danny", outfit = 0xC0E40E55, fits = "", body = "M" },
+    { kind = "chemical", num = "3B", variant = "6FA34840", item = "FE616FDA", model = "cti_deal_rckc_m_00", outfit = 0x2782689E, fits = "", body = "M" },
+    { kind = "heatresistant", num = "1", variant = "44E21C90", item = "9178CCD2", model = "cs_fire_marshal", outfit = 0x3F4D392B, fits = "", body = "M" },
+    { kind = "casual", num = "1", variant = "44E21C90", item = "33C3FD8B", model = "cs_hotel_widow", outfit = 0xB72165EA, fits = "", body = "F" },
+    { kind = "casual", num = "2", variant = "44E21C90", item = "3EB23070", model = "cs_bledar", outfit = 0x028C434D, fits = "", body = "M" },
+    { kind = "casual", num = "3A", variant = "2DB575F0", item = "4146E0E7", model = "cs_nate_bozer", outfit = 0x9D7102D0, fits = "", body = "M" },
+    { kind = "casual", num = "3B", variant = "44E21C90", item = "4146E0E7", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x2D7117FB, fits = "", body = "M" },
+    { kind = "casual", num = "4A", variant = "2DB575F0", item = "4DFCD613", model = "cs_nate_bozer", outfit = 0xCE55A4F5, fits = "", body = "M" },
+    { kind = "casual", num = "4B", variant = "44E21C90", item = "4DFCD613", model = "a_m_y_aa_cyclist_sport_mixed_mid_00", outfit = 0xAB2E90FC, fits = "", body = "M" },
+    { kind = "casual", num = "5", variant = "44E21C90", item = "A3613488", model = "cs_nastydimez_roxyrashad", outfit = 0x37172290, fits = "", body = "F" },
+    { kind = "casual", num = "6", variant = "44E21C90", item = "DD7EAB83", model = "a_m_x_aa_criminalcitycrime_casual_mixed_mid_00", outfit = 0x13B56228, fits = "", body = "M" },
+    { kind = "casual", num = "7", variant = "44E21C90", item = "F4091F68", model = "cs_andres_deleon", outfit = 0x852B046D, fits = "", body = "M" },
+    { kind = "casual", num = "8A", variant = "44E21C90", item = "FBBACCDB", model = "a_f_o_aa_cyclist_sports_mixed_mid_00", outfit = 0xEA5E0F7A, fits = "", body = "F" },
+    { kind = "casual", num = "8B", variant = "6FA34840", item = "FBBACCDB", model = "cs_nastydimez_baelux", outfit = 0x95CEA1D2, fits = "", body = "F" },
+    { kind = "tactical", num = "1", variant = "44E21C90", item = "4615F86C", model = "player_story000_00", outfit = 0xC7EEB79B, fits = "L", body = "F" },
+    { kind = "tactical", num = "2A", variant = "44E21C90", item = "7B3DC03D", model = "player_story000_01", outfit = 0x9572F367, fits = "J", body = "M" },
+    { kind = "tactical", num = "2B", variant = "4C281F72", item = "7B3DC03D", model = "cs_kevin_kueh", outfit = 0x4EA7AEA0, fits = "J", body = "M" },
+    { kind = "tactical", num = "2C", variant = "C8773C72", item = "7B3DC03D", model = "ie_ha_m_00", outfit = 0x218A6646, fits = "J", body = "M" },
+    { kind = "tactical", num = "3A", variant = "44E21C90", item = "89174C8C", model = "player_story000_01", outfit = 0xCB3500B6, fits = "J", body = "M" },
+    { kind = "tactical", num = "3B", variant = "4C281F72", item = "89174C8C", model = "g_m_m_cmp_grlab_00", outfit = 0x67FB0A96, fits = "J", body = "M" },
+    { kind = "tactical", num = "4", variant = "44E21C90", item = "A10F972C", model = "player_story000_00", outfit = 0xCB3500B6, fits = "L", body = "F" },
+    { kind = "tactical", num = "5A", variant = "44E21C90", item = "D160CBA6", model = "m_bil_pick_f_01", outfit = 0x4AAD842A, fits = "L", body = "F" },
+    { kind = "tactical", num = "5B", variant = "4C281F72", item = "D160CBA6", model = "player_story000_00", outfit = 0x676F8D21, fits = "L", body = "F" },
+    { kind = "tactical", num = "6A", variant = "44E21C90", item = "E3305E00", model = "player_story000_01", outfit = 0x6D85B299, fits = "J", body = "M" },
+    { kind = "tactical", num = "6B", variant = "4C281F72", item = "E3305E00", model = "player_story000_01", outfit = 0xBAD34D33, fits = "J", body = "M" },
+    { kind = "tactical", num = "7A", variant = "44E21C90", item = "E91B96F1", model = "player_story000_00", outfit = 0x9572F367, fits = "L", body = "F" },
+    { kind = "tactical", num = "7B", variant = "4C281F72", item = "E91B96F1", model = "m_bil_pick_f_02", outfit = 0x3BD52E3B, fits = "L", body = "F" },
+    { kind = "tactical", num = "8", variant = "44E21C90", item = "2C895192", model = "g_f_m_fap_02", outfit = 0x4D85D5C8, fits = "", body = "F" },
+    { kind = "tactical", num = "9A", variant = "44E21C90", item = "39B90033", model = "cs_francisco_delgado", outfit = 0x79EB548C, fits = "", body = "M" },
+    { kind = "tactical", num = "9B", variant = "4C281F72", item = "39B90033", model = "cs_bret_vogel", outfit = 0x664FC136, fits = "", body = "M" },
+    { kind = "tactical", num = "10", variant = "4C281F72", item = "5D23DFDE", model = "m_mny_party_m_01", outfit = 0x0AF85967, fits = "", body = "M" },
+    { kind = "tactical", num = "11A", variant = "44E21C90", item = "78A5AA26", model = "cs_camila_fuentes", outfit = 0xEC9D9B53, fits = "", body = "F" },
+    { kind = "tactical", num = "11B", variant = "4C281F72", item = "78A5AA26", model = "g_f_m_fap_02", outfit = 0x67FB0A96, fits = "", body = "F" },
+    { kind = "tactical", num = "12A", variant = "44E21C90", item = "90B6AE31", model = "cs_luis", outfit = 0x559B3BAE, fits = "", body = "M" },
+    { kind = "tactical", num = "12B", variant = "4C281F72", item = "90B6AE31", model = "cs_kordell_grant", outfit = 0x9C631EDA, fits = "", body = "M" },
+    { kind = "tactical", num = "12C", variant = "6FA34840", item = "90B6AE31", model = "ie_gange_m_01", outfit = 0xEC2B0C4F, fits = "", body = "M" },
+    { kind = "tactical", num = "13A", variant = "44E21C90", item = "9BA03E4D", model = "cs_jermaine_dukes", outfit = 0xAB2E90FC, fits = "", body = "M" },
+    { kind = "tactical", num = "13B", variant = "4C281F72", item = "9BA03E4D", model = "cs_dardan", outfit = 0x028C434D, fits = "", body = "M" },
+    { kind = "tactical", num = "13C", variant = "6FA34840", item = "9BA03E4D", model = "g_m_m_polillanegra_02", outfit = 0xDC7E739B, fits = "", body = "M" },
+    { kind = "tactical", num = "14A", variant = "44E21C90", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0x5B7D71B7, fits = "", body = "M" },
+    { kind = "tactical", num = "14B", variant = "4C281F72", item = "CB6F3EFA", model = "cs_dirtycop_02", outfit = 0x1E1D1AA1, fits = "", body = "M" },
+    { kind = "tactical", num = "14C", variant = "C8773C72", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0xEA5E0F7A, fits = "", body = "M" },
+    { kind = "tactical", num = "15A", variant = "44E21C90", item = "D201C70C", model = "g_m_m_fap_02", outfit = 0x3F4D392B, fits = "", body = "M" },
+    { kind = "tactical", num = "15B", variant = "4C281F72", item = "D201C70C", model = "g_m_m_polillanegra_02", outfit = 0xD19CE11C, fits = "", body = "M" },
+    { kind = "tactical", num = "16A", variant = "44E21C90", item = "DAD60A57", model = "cs_raul", outfit = 0xC341AC36, fits = "", body = "M" },
+    { kind = "tactical", num = "16B", variant = "4C281F72", item = "DAD60A57", model = "g_m_m_fap_00", outfit = 0x5B7D71B7, fits = "", body = "M" },
+    { kind = "tactical", num = "17", variant = "4C281F72", item = "FB605AF8", model = "m_mny_kidnp_f_00", outfit = 0xE6786FFB, fits = "", body = "F" },
+    { kind = "wrap", num = "1", variant = "6FA34840", item = "97B8AB9E", model = "cs_karim", outfit = 0x85FE46DD, fits = "", body = "" },
+    { kind = "wrap", num = "2", variant = "6FA34840", item = "BE26785D", model = "cs_kyle", outfit = 0x58C077C4, fits = "", body = "M" },
+    { kind = "novelty", num = "1", variant = "44E21C90", item = "13CD142B", model = "cs_raina_koleva", outfit = 0xF82D26C9, fits = "", body = "" },
+    { kind = "novelty", num = "2", variant = "44E21C90", item = "23A0040F", model = "ag_beu_m_00", outfit = 0xA90E5D0C, fits = "", body = "M" },
+    { kind = "sports", num = "1", variant = "44E21C90", item = "244B45C4", model = "player_story000_00", outfit = 0xE2A9F65B, fits = "L", body = "F" },
+    { kind = "sports", num = "2", variant = "44E21C90", item = "994934AD", model = "player_story000_01", outfit = 0x4FD45855, fits = "J", body = "M" },
+    { kind = "sports", num = "3A", variant = "30F6AE8B", item = "BE0CA13F", model = "player_story000_01", outfit = 0xD05A134E, fits = "J", body = "M" },
+    { kind = "sports", num = "3B", variant = "44E21C90", item = "BE0CA13F", model = "player_story000_01", outfit = 0x345A3F57, fits = "J", body = "M" },
+    { kind = "sports", num = "4", variant = "44E21C90", item = "CAAE4E2B", model = "player_story000_01", outfit = 0xD0F752F6, fits = "J", body = "M" },
+    { kind = "sports", num = "5A", variant = "44E21C90", item = "CFEC6B4A", model = "a_f_x_aa_mountainbiker_sport_mixed_mid_00", outfit = 0xDC7E739B, fits = "L", body = "F" },
+    { kind = "sports", num = "5B", variant = "4C281F72", item = "CFEC6B4A", model = "player_story000_00", outfit = 0xD05A134E, fits = "L", body = "F" },
+    { kind = "sports", num = "6A", variant = "44E21C90", item = "EE156D7E", model = "player_story000_00", outfit = 0x77CF39E1, fits = "L", body = "F" },
+    { kind = "sports", num = "6B", variant = "4C281F72", item = "EE156D7E", model = "player_story000_00", outfit = 0x411FCF09, fits = "L", body = "F" },
+    { kind = "sports", num = "7A", variant = "44E21C90", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0x5B4BF3B0, fits = "", body = "M" },
+    { kind = "sports", num = "7B", variant = "4C281F72", item = "084397D7", model = "cs_ricky_miller", outfit = 0x559B3BAE, fits = "", body = "M" },
+    { kind = "sports", num = "7C", variant = "6FA34840", item = "084397D7", model = "a_m_o_aa_golfer_sport_mixed_mid_00", outfit = 0xD19CE11C, fits = "", body = "M" },
+    { kind = "sports", num = "7D", variant = "B8CCC339", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0xCE8DD7BA, fits = "", body = "M" },
+    { kind = "sports", num = "8A", variant = "44E21C90", item = "16E124A7", model = "a_f_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x4A2A516D, fits = "", body = "F" },
+    { kind = "sports", num = "8B", variant = "4C281F72", item = "16E124A7", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0xDC7E739B, fits = "", body = "F" },
+    { kind = "sports", num = "9", variant = "44E21C90", item = "18AFB80A", model = "cs_papa_audacity", outfit = 0x4F4B1B39, fits = "", body = "M" },
+    { kind = "sports", num = "10", variant = "44E21C90", item = "2CA024C0", model = "cs_brittney_billysgang", outfit = 0x31979DC0, fits = "", body = "F" },
+    { kind = "sports", num = "11", variant = "44E21C90", item = "3C8B930D", model = "cs_chart_bestman", outfit = 0x62A9456B, fits = "", body = "M" },
+    { kind = "sports", num = "12", variant = "44E21C90", item = "515987EA", model = "cs_ian_billysgang", outfit = 0x31979DC0, fits = "", body = "M" },
+    { kind = "sports", num = "13A", variant = "30F6AE8B", item = "53A416EA", model = "cs_ej_billysgang", outfit = 0x559B3BAE, fits = "", body = "M" },
+    { kind = "sports", num = "13B", variant = "44E21C90", item = "53A416EA", model = "cs_ricky_billysgang", outfit = 0x689F06D3, fits = "", body = "M" },
+    { kind = "sports", num = "14A", variant = "30F6AE8B", item = "6B654C49", model = "cs_amb_race_organizer", outfit = 0x5D1389F0, fits = "", body = "M" },
+    { kind = "sports", num = "14B", variant = "44E21C90", item = "6B654C49", model = "a_m_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x30799ED4, fits = "", body = "M" },
+    { kind = "sports", num = "15A", variant = "44E21C90", item = "759BB6B6", model = "cs_brittney_billysgang", outfit = 0xC9740EEC, fits = "", body = "F" },
+    { kind = "sports", num = "15B", variant = "4C281F72", item = "759BB6B6", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x4D85D5C8, fits = "", body = "F" },
+    { kind = "sports", num = "16", variant = "30F6AE8B", item = "8ECC4464", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x4A2A516D, fits = "", body = "M" },
+    { kind = "sports", num = "17", variant = "44E21C90", item = "8F60C264", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0xC3CF4581, fits = "", body = "F" },
+    { kind = "sports", num = "18", variant = "44E21C90", item = "AE483143", model = "cs_bailey_moore", outfit = 0x559B3BAE, fits = "", body = "F" },
+    { kind = "sports", num = "19", variant = "44E21C90", item = "B081EFCC", model = "cs_billy", outfit = 0xAB7DE7B5, fits = "", body = "" },
+    { kind = "sports", num = "20A", variant = "30F6AE8B", item = "C79EFA12", model = "cs_ian_billysgang", outfit = 0x689F06D3, fits = "", body = "M" },
+    { kind = "sports", num = "20B", variant = "44E21C90", item = "C79EFA12", model = "a_m_x_aa_motocrossrace_sport_mixed_mid_00", outfit = 0xAB2E90FC, fits = "", body = "M" },
+    { kind = "sports", num = "21A", variant = "44E21C90", item = "D047460F", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x67FB0A96, fits = "", body = "F" },
+    { kind = "sports", num = "21B", variant = "4C281F72", item = "D047460F", model = "cs_sam_billysgang", outfit = 0x689F06D3, fits = "", body = "F" },
 }
 -- GLOVES END
 
@@ -497,6 +497,8 @@ type Job = {
 }
 local job: Job? = nil
 local misses = 0 -- dressings in a row that did not leave the gloves on
+local RETRY_SECONDS = 20 -- after two misses, how long before trying again
+local rest = 0
 
 local function release(j: Job)
     if j.coll ~= nil then
@@ -653,24 +655,31 @@ local menu: Menu? = nil
 local pending: string? = nil -- a setup action (setup list or VISE menu), done on the next tick
 local lead: string? = nil -- "J" / "L" while the player is one of the leads
 
+-- Whether a pair is made for the lead's body. Gloves are cut for a man's or a
+-- woman's hands: on the other body the hands vanish. A pair either lead wears
+-- in the game fits them; any other pair goes by the bodies of the models that wear it.
+local function fits_lead(g: Glove): boolean
+    if lead == nil then
+        return false
+    end
+    local who = lead :: string
+    if g.fits ~= "" then
+        return string.find(g.fits, who, 1, true) ~= nil
+    end
+    if g.body ~= "" then
+        return string.find(g.body, if who == "J" then "M" else "F", 1, true) ~= nil
+    end
+    return true -- only story characters wear it: no way to tell from the name
+end
+
 local function pairs_for(m: Menu, kind: string): { Glove }
     local out = {}
     for _, g in GLOVES do
-        if g.kind == kind and (m.where == "store" or owned[g.key :: string]) then
+        if g.kind == kind and fits_lead(g) and (m.where == "store" or owned[g.key :: string]) then
             table.insert(out, g)
         end
     end
-    -- pairs sure to fit the lead you play first, otherwise in list order
-    local fit_first: { Glove } = {}
-    for pass = 1, 2 do
-        for _, g in out do
-            local fits = lead ~= nil and string.find(g.fits, lead :: string, 1, true) ~= nil
-            if fits == (pass == 1) then
-                table.insert(fit_first, g)
-            end
-        end
-    end
-    return fit_first
+    return out
 end
 
 local function open_menu(m: Menu, highlight: number?)
@@ -725,11 +734,18 @@ end
 local function open_place(where: string, tier: string?)
     local kinds: { string } = {}
     if where == "store" then
-        kinds = TIERS[tier or "street"]
+        for _, k in TIERS[tier or "street"] do
+            for _, g in GLOVES do
+                if g.kind == k and fits_lead(g) then
+                    table.insert(kinds, k)
+                    break
+                end
+            end
+        end
     else
         local seen: { [string]: boolean } = {}
         for _, g in GLOVES do
-            if owned[g.key :: string] and not seen[g.kind] then
+            if owned[g.key :: string] and fits_lead(g) and not seen[g.kind] then
                 seen[g.kind] = true
             end
         end
@@ -752,6 +768,14 @@ local function wear(g: Glove?)
     start_job(g)
 end
 
+-- The game's list keeps the old rows when a new list opens on the tick the old
+-- one closed (the kinds came back with the pairs under them), so a list that
+-- follows a pick or a back opens a few ticks later.
+local queued: { m: Menu, highlight: number?, wait: number }? = nil
+local function later(m: Menu, highlight: number?)
+    queued = { m = m, highlight = highlight, wait = 3 }
+end
+
 local function pick(m: Menu, row: number)
     local what = m.rows[row]
     if m.where == "setup" then
@@ -762,11 +786,11 @@ local function pick(m: Menu, row: number)
         return
     elseif what == "more" then
         m.page += 1
-        open_menu(m)
+        later(m)
         return
     elseif type(what) == "string" then
         m.level, m.kind, m.page = "pairs", what, 1
-        open_menu(m)
+        later(m)
         return
     end
     local g = what :: Glove
@@ -784,20 +808,20 @@ local function pick(m: Menu, row: number)
         end
         if bucket == nil then
             notify(NO_MONEY)
-            open_menu(m, row)
+            later(m, row)
             return
         end
         local after = call("VISE::_ADD_CASH", "u32,i64->i64", bucket, -price)
         if type(after) ~= "number" or after < 0 then
             log("payment failed")
-            open_menu(m, row)
+            later(m, row)
             return
         end
         owned[key] = true
         log(string.format("bought %s for $%d", g.name :: string, price))
     end
     wear(g)
-    open_menu(m, row) -- the row now says Wearing
+    later(m, row) -- the row now says Wearing
 end
 
 -- VISE menu: pin spots ----------------------------------------------------------------
@@ -943,7 +967,8 @@ local KEEPER_MODELS: { [string]: boolean } = {}
 for _, name in {
     "shopkeeperclothinghigh_00", "shopkeeperclothingmid_00", "shopkeeperclothingstorefashion_00",
     "shopkeeperthrifthip_00", "shopkeepereris_00", "clothingshoplow_00",
-    "shopkeepershoestafflow_00", "shopkeepershoestaffmall_00",
+    "shopkeepershoestafflow_00", "shopkeepershoestaffmall_00", "shopkeeperfleamarket_00",
+    "shopkeeperartisanal_00", "shopkeeperjewelryhigh_00", "shopkeeperjewelrymid_00", "jewelrystorelow_00",
 } do
     KEEPER_MODELS[hash_key(vise.mm3_64("s_f_x_aa_" .. name))] = true
     KEEPER_MODELS[hash_key(vise.mm3_64("s_m_x_aa_" .. name))] = true
@@ -1115,9 +1140,9 @@ end
 local function keep_prompt(ped: string)
     say_nearest(ped)
     local on_foot = call("PED::IS_PED_ON_FOOT", "h->b", ped) == true
-    local here = if on_foot and menu == nil and not ListMenu.is_open() then find_place(ped) else nil
+    local here = if on_foot and menu == nil and queued == nil and not ListMenu.is_open() then find_place(ped) else nil
     if here == nil then
-        if menu == nil then
+        if menu == nil and queued == nil then
             drop_prompt()
         end
         return
@@ -1187,10 +1212,18 @@ vise.on_tick(function(dt: number)
                 menu = nil
                 if m.level == "pairs" then
                     m.level, m.page = "kinds", 1
-                    open_menu(m)
+                    later(m)
                 end
             elseif not ListMenu.is_open() and event == nil then
                 menu = nil
+            end
+        end
+        local q = queued
+        if q ~= nil then
+            q.wait -= 1
+            if q.wait <= 0 then
+                queued = nil
+                open_menu(q.m, q.highlight)
             end
         end
 
@@ -1210,7 +1243,7 @@ vise.on_tick(function(dt: number)
         end
 
         keep_prompt(ped)
-        if prompt_id ~= nil and place ~= nil and menu == nil and Prompt.pressed(prompt_id) then
+        if prompt_id ~= nil and place ~= nil and menu == nil and queued == nil and Prompt.pressed(prompt_id) then
             open_place(place.where, place.tier)
         end
 
@@ -1225,6 +1258,12 @@ vise.on_tick(function(dt: number)
         end
         check_in = CHECK_SECONDS
         local want = worn[lead :: string]
+        if want ~= nil and (by_key[want] == nil or not fits_lead(by_key[want])) then
+            -- a pair cut for the other body (bought before the mod knew): take it off
+            log(tostring(by_key[want] and by_key[want].name) .. " is cut for the other body; taken off")
+            wear(nil)
+            return
+        end
         if call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true then
             return
         end
@@ -1239,10 +1278,17 @@ vise.on_tick(function(dt: number)
             misses += 1
             start_job(by_key[want])
         elseif misses == 2 then
-            -- twice and they did not stay on: they don't fit this lead
+            -- twice and they did not stay on: the game is dressing the lead
+            -- itself (the wardrobe, a cutscene) or the pair doesn't take.
+            -- Wait a while, then try again, so they come back after the wardrobe.
             misses += 1
-            log(tostring(by_key[want].name) .. " did not stay on")
-            notify(NO_FIT)
+            rest = RETRY_SECONDS
+            log(tostring(by_key[want].name) .. " did not stay on; trying again later")
+        else
+            rest -= CHECK_SECONDS
+            if rest <= 0 then
+                misses = 0
+            end
         end
     end)
     if not ok then

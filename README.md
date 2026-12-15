@@ -6,11 +6,14 @@ A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy 
 ## How it works
 
 - **In a store:** the game's own **Y** prompt shows **BROWSE GLOVES**. It opens the game's list
-  menu: pick a kind, then a pair. Buying a pair takes the price from your wallet and puts the
+  menu: pick a kind, then a pair. Each lead is only offered the pairs cut for their hands
+  (gloves made for the other body leave the hands invisible). Buying a pair takes the price from your wallet and puts the
   gloves on. Pairs you own say *Owned*, and the pair you have on says *Wearing*.
 - **At your wardrobe:** **CHANGE GLOVES** lists the gloves you own, plus **Take Off Gloves**.
 - **Saving:** what you own and wear goes into your story save. If the game re-dresses Jason or
-  Lucia (a wardrobe change, a mission, a cutscene), the mod puts the gloves back on.
+  Lucia (a wardrobe change, a mission, a cutscene), the mod puts the gloves back on; if the
+  game keeps taking them off (the wardrobe screen is open), it tries again every 20 seconds.
+  The game's own saved outfits can't hold the gloves: they aren't in its clothing inventory.
 
 VISE can't add rows to the game's own store or wardrobe menus, so the gloves get a menu of their
 own, built from the game's list menu, prompt and font.
@@ -32,10 +35,13 @@ wallet is short.
 
 The mod knows all 63 of those stores by the middle of the building, worked out from the
 [libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6 map and checked
-against 10 known positions (within about 10 m). Walk in and the prompt appears where you are
-standing.
+against 10 known positions (within about 10 m). Once you are inside (the game puts you in an
+interior), the mod looks round you for the store's staff (the game's clothing shopkeeper models)
+and puts the prompt on the counter in front of the cashiers: the staff member with most
+colleagues near them, between them and the nearest one. Until it finds them, or in a store
+whose staff it doesn't know, the prompt is where you walked in.
 
-To move it next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
+To pin it somewhere else instead, such as next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
 and press **d-pad up** (controller). Pick **Gloves Next To Hats** from the list that opens. The
 same list has **Put Wardrobe Here** for your safehouse wardrobe, which the wardrobe menu needs,
 and **Remove Spot Here**. Pinned spots are kept in `<scripts>\.data\purchasable_gloves.json`.
@@ -54,9 +60,11 @@ Copy `scripts\purchasable_gloves.luau` into your runner's `scripts` folder (the 
 
 ## Not tested yet
 
-- **Fit:** 36 of the 125 colours are pairs Jason or Lucia wear somewhere in the game, so they fit
-  (the *Fits* column in the list). The rest come from other characters. If a pair doesn't stay on,
-  the mod says "These don't fit." and stops trying.
+- **Fit:** each pair is worn by either men or women in the game's data, never both, and the mod
+  offers Jason the men's and Lucia the women's (the *Fits* column in the list). 5 colours are only
+  worn by story characters, so they are offered to both.
+- **Counter:** checked in Mid, Ocean Beach. Stores staffed by other models keep the prompt at
+  the door.
 - **Names:** the game's data has no names for gloves, so they are named by kind and number
   (*Work Gloves 3B*).
 - **Store positions:** the 63 store positions are approximate.

@@ -14,6 +14,7 @@ Paste the rows between the GLOVES markers in the script.
 """
 
 import collections
+import re
 import sys
 
 LUCIA, JASON = "player_story000_00", "player_story000_01"
@@ -50,6 +51,19 @@ def main(paths):
         m = mo[0]
         return (0 if mo in alias else 1, 0 if m in (LUCIA, JASON) else 1 if m.startswith("cs_") else 2, mo)
 
+    def body(item):
+        # "M" / "F" / "MF": the bodies of every model that wears the item, by the
+        # model's name (a_f_..., s_m_..., ..._f_01); "" when no name tells.
+        out = set()
+        for (v, i), mos in sources.items():
+            if i == item:
+                for m, _ in mos:
+                    if m in (JASON, "cs_jason") or re.match(r"^[a-z]+_m_", m) or re.search(r"_m_\d+$", m):
+                        out.add("M")
+                    if m in (LUCIA, "cs_lucia") or re.match(r"^[a-z]+_f_", m) or re.search(r"_f_\d+$", m):
+                        out.add("F")
+        return "".join(sorted(out, reverse=True))
+
     def worn_by(item):
         who = set()
         for (v, i), mos in sources.items():
@@ -71,7 +85,7 @@ def main(paths):
                 num = f"{n}{chr(65 + j)}" if len(variants) > 1 else f"{n}"
                 print(
                     f'    {{ kind = "{k}", num = "{num}", variant = "{v.upper()}", item = "{item.upper()}", '
-                    f'model = "{model}", outfit = 0x{outfit.upper()}, fits = "{worn_by(item)}" }},'
+                    f'model = "{model}", outfit = 0x{outfit.upper()}, fits = "{worn_by(item)}", body = "{body(item)}" }},'
                 )
 
 
