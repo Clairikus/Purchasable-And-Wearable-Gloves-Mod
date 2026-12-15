@@ -14,11 +14,11 @@
 --   Designer (Ferruccio Tucci, Nola)         casual (dress) gloves
 --
 -- Where the prompt shows
---   The stores in STORES below are known only roughly (the middle of the
---   building). Walk in and the prompt appears where you are standing. To pin
---   it to the accessories shelf, or to add any other store or your wardrobe,
---   stand there and press End (keyboard) or hold LB and press d-pad up
---   (controller): a setup list opens. The same list is also in VISE menu >
+--   Every store in STORES is known by the middle of its building. Walk in and
+--   the prompt appears where you are standing. To move it next to the store's
+--   hats, stand at the hats and press End (keyboard) or hold LB and press d-pad
+--   up (controller), then pick Gloves Next To Hats. Your wardrobe is set the
+--   same way (Put Wardrobe Here). The same list is also in VISE menu >
 --   Extensions & Custom Menus > Gloves when vise-menu is installed. Pinned
 --   spots are saved in <scripts>\.data\purchasable_gloves.json.
 --
@@ -35,14 +35,11 @@ local UI = require("ui_kit")
 
 -- Settings ------------------------------------------------------------------
 
-local STORE_RADIUS = 20 -- metres from a known store's middle that count as inside it
+local STORE_RADIUS = 12 -- metres from a store's middle that count as inside it
 local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
 local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
 local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
--- Discovery: logs what the player is looking at (the game's own buy prompts in
--- stores) so the accessory displays can be found in every store. Turn off once done.
-local DISCOVERY = true
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
 local SETUP_PRESS = "DPAD_UP" -- ... and press this
@@ -87,20 +84,74 @@ local BASE_PRICE: { [string]: number } = {
     casual = 420,
 }
 
--- Known stores: rough positions (x, y) of the buildings, from the gtadb.org
--- location list (CC BY 4.0) as shipped in MKTrainerVI.
+-- Every clothing store that sells gloves (63; souvenir and swimwear shops don't):
+-- the middle of each building, from the libertycity.net GTA 6 map, turned into
+-- game coordinates with a fit against 10 places whose game position is known
+-- (within about 10 m). Coconut Thrift is from the gtadb.org list (CC BY 4.0).
 local STORES: { { name: string, tier: string, x: number, y: number } } = {
-    { name = "Ferruccio Tucci, Decor District", tier = "designer", x = -244.9, y = 2211.5 },
-    { name = "Nola, Capri", tier = "designer", x = -6888.9, y = 280.7 },
-    { name = "This / That, Decor District", tier = "street", x = -236.1, y = 2320.1 },
-    { name = "This / That, Ocean Beach", tier = "street", x = 1748.9, y = 577.6 },
-    { name = "Slinger, Tequesta", tier = "street", x = -886.6, y = -1033.8 },
-    { name = "A1 Fashions, Southside", tier = "street", x = -1679.7, y = -2092.4 },
-    { name = "Stock 305, Stockyard", tier = "street", x = -343.3, y = 1770.6 },
-    { name = "Alpha Sports, Ocean Beach", tier = "sports", x = 1813.8, y = 1305.5 },
-    { name = "Alpha Sports, Thompson Ave", tier = "sports", x = 1720.7, y = 1181.1 },
-    { name = "Podium Sports, Tequesta", tier = "sports", x = -912.0, y = -1017.0 },
+    { name = "Executive Threads", tier = "designer", x = -1275.5, y = 2875.6 },
+    { name = "Ferruccio Tucci, Capri", tier = "designer", x = -6932.6, y = 376.1 },
+    { name = "Ferruccio Tucci, Decor District", tier = "designer", x = -253.1, y = 2212.4 },
+    { name = "Ferruccio Tucci, Ocean Beach 1", tier = "designer", x = 1855.0, y = 684.3 },
+    { name = "Ferruccio Tucci, Ocean Beach 2", tier = "designer", x = 1570.0, y = 1303.6 },
+    { name = "Ferruccio Tucci, Waning Sands", tier = "designer", x = -200.4, y = 4045.6 },
+    { name = "King's Crown Hotel", tier = "designer", x = -6645.4, y = 276.0 },
+    { name = "Miller & Sons Tailor", tier = "designer", x = -6841.5, y = 229.0 },
+    { name = "Nola, Capri", tier = "designer", x = -6888.7, y = 281.6 },
+    { name = "Nola, Decor District", tier = "designer", x = -245.6, y = 2175.9 },
+    { name = "Nola, Ocean Beach 1", tier = "designer", x = 1755.3, y = -153.4 },
+    { name = "Nola, Ocean Beach 2", tier = "designer", x = 1667.5, y = 1315.3 },
+    { name = "Nola, Peacock Bay", tier = "designer", x = -1313.4, y = -1650.1 },
+    { name = "Sebastian Dix", tier = "designer", x = -351.7, y = 2206.1 },
+    { name = "Sessanta Nove", tier = "designer", x = -182.3, y = 2229.5 },
+    { name = "A1 Fashions", tier = "street", x = -1675.7, y = -2104.5 },
+    { name = "Beach Fashion", tier = "street", x = 1746.8, y = 1257.2 },
+    { name = "Beach Style", tier = "street", x = 1759.6, y = 833.5 },
+    { name = "Drip Drops", tier = "street", x = -1012.0, y = 1492.6 },
+    { name = "Fashion Flare", tier = "street", x = 1751.1, y = 1233.6 },
+    { name = "Fashion Paradise", tier = "street", x = -1263.9, y = 1159.3 },
+    { name = "Frills & Fancy", tier = "street", x = 1596.7, y = 534.4 },
+    { name = "Marian's Fashion", tier = "street", x = 1702.9, y = 1085.7 },
+    { name = "Mid, Ocean Beach 1", tier = "street", x = 1782.2, y = 1348.4 },
+    { name = "Mid, Ocean Beach 2", tier = "street", x = 1629.9, y = 221.1 },
+    { name = "Mid, Waning Sands", tier = "street", x = -157.5, y = 4031.6 },
+    { name = "Misty's Boutique", tier = "street", x = 1663.1, y = 480.7 },
+    { name = "Oceanside Style", tier = "street", x = 1762.9, y = 882.8 },
+    { name = "Shoreside Chic", tier = "street", x = 1882.9, y = 1258.1 },
+    { name = "Slinger, Decor District", tier = "street", x = -345.3, y = 2097.8 },
+    { name = "Slinger, Downtown", tier = "street", x = -765.6, y = -284.2 },
+    { name = "Slinger, Ocean Beach", tier = "street", x = 1672.9, y = 1341.0 },
+    { name = "Slinger, Peacock Bay", tier = "street", x = -1308.0, y = -1637.2 },
+    { name = "Slinger, Southside", tier = "street", x = -1658.6, y = -2466.0 },
+    { name = "Slinger, Tequesta", tier = "street", x = -893.2, y = -1033.9 },
+    { name = "Steal the Style", tier = "street", x = 1829.3, y = 1215.3 },
+    { name = "Stock 305", tier = "street", x = -343.1, y = 1766.3 },
+    { name = "Suburban", tier = "street", x = -548.0, y = -45.3 },
+    { name = "This / That, Decor District", tier = "street", x = -234.8, y = 2324.0 },
+    { name = "This / That, Ocean Beach 1", tier = "street", x = 1735.0, y = 576.1 },
+    { name = "This / That, Ocean Beach 2", tier = "street", x = 1702.8, y = -154.4 },
+    { name = "This / That, Waning Sands", tier = "street", x = -242.2, y = 3957.7 },
+    { name = "Urban Legendz", tier = "street", x = -643.3, y = 1174.5 },
+    { name = "Visionary Slacks", tier = "street", x = 1733.9, y = 523.5 },
+    { name = "Alpha Sports, Downtown", tier = "sports", x = -665.9, y = -283.2 },
+    { name = "Alpha Sports, Ocean Beach 1", tier = "sports", x = 1719.9, y = -153.4 },
+    { name = "Alpha Sports, Ocean Beach 2", tier = "sports", x = 1588.1, y = 236.2 },
+    { name = "Alpha Sports, Ocean Beach 3", tier = "sports", x = 1726.4, y = 1177.9 },
+    { name = "Alpha Sports, Ocean Beach 4", tier = "sports", x = 1816.5, y = 1309.7 },
+    { name = "Alpha Sports, Waning Sands", tier = "sports", x = -157.5, y = 3957.6 },
+    { name = "Endzone, Downtown", tier = "sports", x = -168.6, y = -102.6 },
+    { name = "Endzone, Ocean Beach 1", tier = "sports", x = 1580.6, y = 213.7 },
+    { name = "Endzone, Ocean Beach 2", tier = "sports", x = 1733.9, y = 429.1 },
+    { name = "Endzone, Washington Beach", tier = "sports", x = 1878.7, y = 1367.6 },
+    { name = "Eris", tier = "sports", x = -214.6, y = 395.2 },
+    { name = "Aline's Thrift Store", tier = "thrift", x = -1016.2, y = 1429.3 },
+    { name = "Bargain World", tier = "thrift", x = -6350.4, y = 2784.7 },
     { name = "Coconut Thrift Store, Salton", tier = "thrift", x = -1490.0, y = -1325.3 },
+    { name = "Dollar Domain", tier = "thrift", x = -2780.5, y = 736.5 },
+    { name = "Dr Froogal", tier = "thrift", x = -383.9, y = 1809.3 },
+    { name = "Hamlet Thrift", tier = "thrift", x = -2605.0, y = -3595.4 },
+    { name = "Nifty Threads Island Wear", tier = "thrift", x = -2671.7, y = -6120.5 },
+    { name = "Tropical Thrift", tier = "thrift", x = -1009.8, y = 1341.3 },
 }
 
 -- The gloves ------------------------------------------------------------------
@@ -720,18 +771,21 @@ local function pick(m: Menu, row: number)
     local key = g.key :: string
     if not owned[key] then
         local price = g.price :: number
-        local wallet = call("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, 0)
-        if type(wallet) ~= "number" or wallet < 0 then
-            log("could not read the wallet")
-            open_menu(m, row)
-            return
+        -- cash first, then the bank card, like paying at a till
+        local bucket: number? = nil
+        for _, b in { 0x96F2DE61, 0x545AA73A } do -- wallet, bank
+            local have = call("VISE::_ADD_CASH", "u32,i64->i64", b, 0)
+            if type(have) == "number" and have >= price then
+                bucket = b
+                break
+            end
         end
-        if wallet < price then
+        if bucket == nil then
             notify(NO_MONEY)
             open_menu(m, row)
             return
         end
-        local after = call("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, -price)
+        local after = call("VISE::_ADD_CASH", "u32,i64->i64", bucket, -price)
         if type(after) ~= "number" or after < 0 then
             log("payment failed")
             open_menu(m, row)
@@ -747,12 +801,13 @@ end
 -- VISE menu: pin spots ----------------------------------------------------------------
 
 local SETUP_ROWS = {
+    { "hats_here", "Gloves Next To Hats" },
+    { "wardrobe_here", "Put Wardrobe Here" },
+    { "remove_here", "Remove Spot Here" },
     { "designer_here", "Designer Gloves Shelf Here" },
     { "sports_here", "Sports Gloves Shelf Here" },
     { "street_here", "Street Gloves Shelf Here" },
     { "thrift_here", "Thrift Gloves Shelf Here" },
-    { "wardrobe_here", "Put Wardrobe Here" },
-    { "remove_here", "Remove Spot Here" },
 }
 
 local bridge = MenuBridge.new()
@@ -773,6 +828,33 @@ for _, a in {
     end)
 end
 bridge:sync(true)
+
+-- Looks for the object the game's own prompt is on (the hats display), and logs
+-- it: the next step is to find that display in every store by itself.
+local function probe_prompt_target(ped: string)
+    local tries: { { string, string, any } } = {
+        { "PLAYER::_GET_PROMPT_TARGET_ENTITY", "i32->h", 0 },
+        { "PLAYER::_GET_LOCAL_PLAYER_TARGET_OF_ITEM_INTERACTION", "i32->h", 0 },
+        { "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32->h", 0 },
+    }
+    local found = false
+    for _, t in tries do
+        local ok, h = pcall(vise.native.call, t[1], t[2], t[3])
+        if ok and type(h) == "string" and vise.native.handle_valid(h) then
+            local model = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
+            local x, y, z = position(h)
+            local heading = call("ENTITY::GET_ENTITY_HEADING", "h->f32", h)
+            log(string.format("hats: %s gave model %s at %.2f, %.2f, %.2f heading %.3f",
+                t[1], tostring(model), x or 0, y or 0, z or 0, heading or 0))
+            found = true
+        else
+            log("hats: " .. t[1] .. " gave nothing (" .. tostring(h) .. ")")
+        end
+    end
+    if not found then
+        log("hats: no display found; the shelf is pinned where you stand")
+    end
+end
 
 local function do_pending(ped: string)
     local action = pending
@@ -802,9 +884,12 @@ local function do_pending(ped: string)
     local spot: Spot = { kind = "store", x = x, y = y, z = z }
     if action == "wardrobe_here" then
         spot.kind = "wardrobe"
-    elseif action == "store_here" then
+    elseif action == "store_here" or action == "hats_here" then
         local s = nearest_store(x, y, STORE_RADIUS * 2)
         spot.tier = if s then s.tier else "street"
+        if action == "hats_here" then
+            probe_prompt_target(ped)
+        end
     else
         spot.tier = string.match(action, "^(%a+)_here$")
     end
@@ -849,11 +934,6 @@ local function find_place(ped: string): Place?
             return nil
         end
     end
-    -- inside the building (when the game says so)
-    local interior = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
-    if interior == 0 then
-        return nil
-    end
     -- the prompt stays where the player came in
     if place ~= nil and place.id == store.name then
         return place
@@ -880,43 +960,6 @@ local function keep_prompt(ped: string)
         return
     end
     prompt_id, place = id, here
-end
-
--- Discovery --------------------------------------------------------------------------
-
-local seen_target = ""
-local discovery_wait = 0
-local function discover(dt: number, ped: string)
-    discovery_wait -= dt
-    if discovery_wait > 0 then
-        return
-    end
-    discovery_wait = 0.5
-    local target: any = nil
-    local ok, t = pcall(vise.native.call, "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32->h", 0)
-    if ok and type(t) == "string" and vise.native.handle_valid(t) then
-        target = t
-    else
-        ok, t = pcall(vise.native.call, "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "h->h", ped)
-        if ok and type(t) == "string" and vise.native.handle_valid(t) then
-            target = t
-        end
-    end
-    if target == nil then
-        return
-    end
-    local model = call("ENTITY::GET_ENTITY_MODEL", "h->u64", target)
-    local x, y, z = position(target)
-    local heading = call("ENTITY::GET_ENTITY_HEADING", "h->f32", target)
-    local px, py, pz = position(ped)
-    local interior = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
-    local key = tostring(model) .. string.format("%.1f%.1f", x or 0, y or 0)
-    if key == seen_target then
-        return
-    end
-    seen_target = key
-    log(string.format("looking at model %s at %.2f, %.2f, %.2f heading %.3f; player at %.2f, %.2f, %.2f; interior %s",
-        tostring(model), x or 0, y or 0, z or 0, heading or 0, px or 0, py or 0, pz or 0, tostring(interior)))
 end
 
 -- Main ---------------------------------------------------------------------------------
@@ -993,9 +1036,6 @@ vise.on_tick(function(dt: number)
             open_menu({ where = "setup", level = "kinds", kinds = {}, page = 1, rows = {} })
         end
 
-        if DISCOVERY then
-            discover(dt, ped)
-        end
         keep_prompt(ped)
         if prompt_id ~= nil and place ~= nil and menu == nil and Prompt.pressed(prompt_id) then
             open_place(place.where, place.tier)

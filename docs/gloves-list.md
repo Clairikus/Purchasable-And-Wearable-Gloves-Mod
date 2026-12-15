@@ -6,7 +6,7 @@ Pairs with no name there come from other characters and are untested on Jason an
 
 ## Thrift stores
 
-Known stores: Coconut Thrift Store.
+Known stores: Aline's Thrift Store, Bargain World, Coconut Thrift Store, Dollar Domain, Dr Froogal, Hamlet Thrift, Nifty Threads Island Wear, Tropical Thrift.
 
 ### Work Gloves (31)
 
@@ -74,7 +74,7 @@ Known stores: Coconut Thrift Store.
 
 ## Street stores
 
-Known stores: This / That, Slinger, A1 Fashions, Stock 305.
+Known stores: A1 Fashions, Beach Fashion, Beach Style, Drip Drops, Fashion Flare, Fashion Paradise, Frills & Fancy, Marian's Fashion, Mid, Misty's Boutique, Oceanside Style, Shoreside Chic, Slinger, Steal the Style, Stock 305, Suburban, This / That, Urban Legendz, Visionary Slacks.
 
 ### Tactical Gloves (33)
 
@@ -130,7 +130,7 @@ Known stores: This / That, Slinger, A1 Fashions, Stock 305.
 
 ## Sports stores
 
-Known stores: Alpha Sports, Podium Sports.
+Known stores: Alpha Sports, Endzone, Eris.
 
 ### Sports Gloves (33)
 
@@ -179,7 +179,7 @@ Known stores: Alpha Sports, Podium Sports.
 
 ## Designer stores
 
-Known stores: Ferruccio Tucci, Nola.
+Known stores: Executive Threads, Ferruccio Tucci, King's Crown Hotel, Miller & Sons Tailor, Nola, Sebastian Dix, Sessanta Nove.
 
 ### Dress Gloves (11)
 

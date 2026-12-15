@@ -19,27 +19,26 @@ own, built from the game's list menu, prompt and font.
 
 | Stores | Gloves |
 |---|---|
-| Thrift (Coconut Thrift, ...) | work, disposable, rubber, heat-resistant |
-| Street (Slinger, This / That, A1 Fashions, Stock 305) | tactical, hand wraps, novelty |
-| Sports (Alpha Sports, Podium Sports) | sports gloves, hand wraps |
-| Designer (Ferruccio Tucci, Nola) | dress gloves |
+| Thrift (Bargain World, Dr Froogal, Hamlet Thrift, Aline's, ...) | work, disposable, rubber, heat-resistant |
+| Street (Slinger, This / That, Mid, Suburban, A1 Fashions, ...) | tactical, hand wraps, novelty |
+| Sports (Alpha Sports, Endzone, Eris) | sports gloves, hand wraps |
+| Designer (Ferruccio Tucci, Nola, Miller & Sons, ...) | dress gloves |
 
-Every pair and its price is in [docs/gloves-list.md](docs/gloves-list.md).
+Souvenir and swimwear shops don't sell gloves. Every pair, price and store is in
+[docs/gloves-list.md](docs/gloves-list.md). Buying pays with cash, or with the bank when the
+wallet is short.
 
 ### Where the prompt is
 
-The mod knows 11 stores only roughly, as the middle of each building. Walk into one and the prompt
-appears where you are standing. To pin it to the accessories shelf, or to add any other store,
-stand at the shelf and press **End** (keyboard) or hold **LB** and press **d-pad up** (controller).
-A setup list opens (the same rows are in **VISE menu > Extensions & Custom Menus > Gloves** when
-vise-menu is installed):
+The mod knows all 63 of those stores by the middle of the building, worked out from the
+[libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6 map and checked
+against 10 known positions (within about 10 m). Walk in and the prompt appears where you are
+standing.
 
-- **Thrift / Street / Sports / Designer Gloves Shelf Here** pins a shelf of that kind of store.
-- **Put Wardrobe Here** sets your safehouse wardrobe. You need it for the wardrobe menu.
-- **Remove Spot Here** removes the nearest pinned spot within 5 m.
-
-Once a store has a pinned shelf, its prompt only appears there. Pinned spots are kept in
-`<scripts>\.data\purchasable_gloves.json`.
+To move it next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
+and press **d-pad up** (controller). Pick **Gloves Next To Hats** from the list that opens. The
+same list has **Put Wardrobe Here** for your safehouse wardrobe, which the wardrobe menu needs,
+and **Remove Spot Here**. Pinned spots are kept in `<scripts>\.data\purchasable_gloves.json`.
 
 ## Requirements
 
@@ -60,11 +59,12 @@ Copy `scripts\purchasable_gloves.luau` into your runner's `scripts` folder (the 
   the mod says "These don't fit." and stops trying.
 - **Names:** the game's data has no names for gloves, so they are named by kind and number
   (*Work Gloves 3B*).
-- **Store positions:** the 11 store positions are approximate.
+- **Store positions:** the 63 store positions are approximate.
 
 ## Credits
 
 - Glove data: the wardrobe dumps from
   [kerosene-protagonist-extra](https://github.com/jhonboy123/kerosene-protagonist-extra) (MIT),
   read by `tools/make_gloves_data.py`.
-- Store positions: [gtadb.org](https://gtadb.org) (CC BY 4.0), as shipped in MKTrainerVI.
+- Store positions: the [libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6 map,
+  fitted to game coordinates with places from [gtadb.org](https://gtadb.org) (CC BY 4.0), as shipped in MKTrainerVI.
