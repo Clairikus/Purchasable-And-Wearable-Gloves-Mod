@@ -1,0 +1,971 @@
+--!strict
+-- purchasable_gloves.luau
+-- Buy gloves in clothing stores and wear them from your wardrobe.
+--
+-- In a clothing store, the game's own "Y" prompt shows BROWSE GLOVES. Press it
+-- and the game's list menu opens with the gloves that store sells: pick a kind,
+-- then a pair. Buying takes the price from your wallet and puts them on. At a
+-- wardrobe, CHANGE GLOVES lists the gloves you own, plus Take Off Gloves.
+--
+-- Which store sells what (an educated guess, by quality):
+--   Thrift  (Coconut Thrift, ...)            work, disposable, chemical, heat-resistant
+--   Street  (Slinger, This / That, A1, ...)  tactical, hand wraps, novelty
+--   Sports  (Alpha Sports, Podium, ...)      sports gloves, hand wraps
+--   Designer (Ferruccio Tucci, Nola)         casual (dress) gloves
+--
+-- Where the prompt shows
+--   The stores in STORES below are known only roughly (the middle of the
+--   building). Walk in and the prompt appears where you are standing. To pin
+--   it to the accessories shelf, or to add a store or your wardrobe, stand there and
+--   use VISE menu > Extensions & Custom Menus > Gloves. Pinned spots are saved
+--   in <scripts>\.data\purchasable_gloves.json.
+--
+-- What you own and wear is kept in your story save (so loading an older save
+-- gives back what you had then). The game re-dresses the lead after a wardrobe
+-- change, a mission or a cutscene; the script puts the gloves back on.
+--
+-- Built on VISE 0.5.2 (list_menu_helpers, prompt_helpers, menu_bridge, ui_kit).
+
+local ListMenu = require("list_menu_helpers")
+local Prompt = require("prompt_helpers")
+local MenuBridge = require("menu_bridge")
+local UI = require("ui_kit")
+
+-- Settings ------------------------------------------------------------------
+
+local STORE_RADIUS = 20 -- metres from a known store's middle that count as inside it
+local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
+local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
+local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
+local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
+
+-- The words. The game shows list rows and prompts in capitals.
+local STORE_PROMPT = "BROWSE GLOVES"
+local WARDROBE_PROMPT = "CHANGE GLOVES"
+local TAKE_OFF = "Take Off Gloves"
+local MORE = "More"
+local OWNED = "Owned"
+local WEARING = "Wearing"
+local NO_MONEY = "You can't afford these."
+local NO_FIT = "These don't fit."
+local NONE_OWNED = "You don't own any gloves."
+
+local KIND_NAMES: { [string]: string } = {
+    work = "Work Gloves",
+    disposable = "Disposable Gloves",
+    chemical = "Rubber Gloves",
+    heatresistant = "Heat-Resistant Gloves",
+    casual = "Dress Gloves",
+    tactical = "Tactical Gloves",
+    wrap = "Hand Wraps",
+    novelty = "Novelty Gloves",
+    sports = "Sports Gloves",
+}
+
+-- What each kind of store sells, in menu order.
+local TIERS: { [string]: { string } } = {
+    thrift = { "work", "disposable", "chemical", "heatresistant" },
+    street = { "tactical", "wrap", "novelty" },
+    sports = { "sports", "wrap" },
+    designer = { "casual" },
+}
+
+-- Price of the cheapest pair of each kind, in dollars; others cost up to 40% more.
+-- docs/gloves-list.md lists every price (tools/make_gloves_list.py).
+local BASE_PRICE: { [string]: number } = {
+    disposable = 8, chemical = 15, work = 25, heatresistant = 45,
+    wrap = 35, novelty = 55, tactical = 90,
+    sports = 110,
+    casual = 420,
+}
+
+-- Known stores: rough positions (x, y) of the buildings, from the gtadb.org
+-- location list (CC BY 4.0) as shipped in MKTrainerVI.
+local STORES: { { name: string, tier: string, x: number, y: number } } = {
+    { name = "Ferruccio Tucci, Decor District", tier = "designer", x = -244.9, y = 2211.5 },
+    { name = "Nola, Capri", tier = "designer", x = -6888.9, y = 280.7 },
+    { name = "This / That, Decor District", tier = "street", x = -236.1, y = 2320.1 },
+    { name = "This / That, Ocean Beach", tier = "street", x = 1748.9, y = 577.6 },
+    { name = "Slinger, Tequesta", tier = "street", x = -886.6, y = -1033.8 },
+    { name = "A1 Fashions, Southside", tier = "street", x = -1679.7, y = -2092.4 },
+    { name = "Stock 305, Stockyard", tier = "street", x = -343.3, y = 1770.6 },
+    { name = "Alpha Sports, Ocean Beach", tier = "sports", x = 1813.8, y = 1305.5 },
+    { name = "Alpha Sports, Thompson Ave", tier = "sports", x = 1720.7, y = 1181.1 },
+    { name = "Podium Sports, Tequesta", tier = "sports", x = -912.0, y = -1017.0 },
+    { name = "Coconut Thrift Store, Salton", tier = "thrift", x = -1490.0, y = -1325.3 },
+}
+
+-- The gloves ------------------------------------------------------------------
+-- Every glove in the game's wardrobe data (74 pairs in 125 colours), made by
+-- tools/make_gloves_data.py. variant + item is the piece the game puts on; the
+-- model and outfit are one ped that wears it, so the game loads it. fits: J/L
+-- when Jason / Lucia wear that pair somewhere in the game (sure to fit them).
+
+type Glove = {
+    kind: string, num: string, variant: string, item: string,
+    model: string, outfit: number, fits: string,
+    key: string?, name: string?, price: number?,
+}
+
+-- GLOVES BEGIN
+local GLOVES: { Glove } = {
+    { kind = "work", num = "1A", variant = "44E21C90", item = "20F4D4A8", model = "player_story000_01", outfit = 0x61EC757A, fits = "J" },
+    { kind = "work", num = "1B", variant = "4C281F72", item = "20F4D4A8", model = "s_m_x_aa_constructionworker_00", outfit = 0x6961DA98, fits = "J" },
+    { kind = "work", num = "1C", variant = "664D2E1F", item = "20F4D4A8", model = "ag_beu_m_00", outfit = 0x6FF61312, fits = "J" },
+    { kind = "work", num = "2A", variant = "44E21C90", item = "343AB304", model = "a_m_x_aa_recreationalhunters_casual_mixed_mid_00", outfit = 0xA7590C61, fits = "J" },
+    { kind = "work", num = "2B", variant = "4C281F72", item = "343AB304", model = "player_story000_01", outfit = 0xE28D748E, fits = "J" },
+    { kind = "work", num = "2C", variant = "664D2E1F", item = "343AB304", model = "ie_smgrb_robbers_m_00", outfit = 0x5100FCCF, fits = "J" },
+    { kind = "work", num = "3", variant = "44E21C90", item = "E981162F", model = "player_story000_00", outfit = 0x9FC17BEB, fits = "L" },
+    { kind = "work", num = "4A", variant = "44E21C90", item = "02464627", model = "cmp_weedg_m_01", outfit = 0x60F78369, fits = "" },
+    { kind = "work", num = "4B", variant = "4C281F72", item = "02464627", model = "csc_trh_plane_m_01", outfit = 0x89E3B2B7, fits = "" },
+    { kind = "work", num = "4C", variant = "664D2E1F", item = "02464627", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0xE5962BE2, fits = "" },
+    { kind = "work", num = "5", variant = "6FA34840", item = "0546F11A", model = "m_bil_fun_f_00", outfit = 0x22DCEF4E, fits = "" },
+    { kind = "work", num = "6", variant = "664D2E1F", item = "21F175E4", model = "cs_cisco", outfit = 0xFA846633, fits = "" },
+    { kind = "work", num = "7A", variant = "44E21C90", item = "3D90FE45", model = "m_mny_escrt_m_01", outfit = 0x91EB4EC9, fits = "" },
+    { kind = "work", num = "7B", variant = "664D2E1F", item = "3D90FE45", model = "a_m_x_aa_scubadiving_mixed_mixed_mid_00", outfit = 0x110592AD, fits = "" },
+    { kind = "work", num = "8", variant = "44E21C90", item = "42A953CC", model = "hc_jasonsmom", outfit = 0x386C090F, fits = "" },
+    { kind = "work", num = "9A", variant = "44E21C90", item = "72F0A131", model = "hc_jasonsmom", outfit = 0xA632E49B, fits = "" },
+    { kind = "work", num = "9B", variant = "779DD32B", item = "72F0A131", model = "s_f_x_aa_genmech_00", outfit = 0x7EF2905E, fits = "" },
+    { kind = "work", num = "10A", variant = "44E21C90", item = "AB968FE3", model = "com_kbos_colat_f_00", outfit = 0x8E64FD99, fits = "" },
+    { kind = "work", num = "10B", variant = "779DD32B", item = "AB968FE3", model = "cmp_weedg_f_01", outfit = 0xE18D15AC, fits = "" },
+    { kind = "work", num = "11A", variant = "44E21C90", item = "ABCB91F1", model = "hc_jasonsmom", outfit = 0xEFC7F7C4, fits = "" },
+    { kind = "work", num = "11B", variant = "779DD32B", item = "ABCB91F1", model = "s_f_x_aa_genmech_00", outfit = 0xC8CD2416, fits = "" },
+    { kind = "work", num = "12", variant = "44E21C90", item = "BBEA718D", model = "cs_andrea", outfit = 0x4A8E0C88, fits = "" },
+    { kind = "work", num = "13A", variant = "44E21C90", item = "D71FF531", model = "cs_sparky", outfit = 0xC7ABF0D2, fits = "" },
+    { kind = "work", num = "13B", variant = "4C281F72", item = "D71FF531", model = "csc_eco_frack_m_00", outfit = 0x1F91F631, fits = "" },
+    { kind = "work", num = "13C", variant = "6FA34840", item = "D71FF531", model = "s_m_x_aa_municipalworker_00", outfit = 0xCAE65687, fits = "" },
+    { kind = "work", num = "14A", variant = "44E21C90", item = "E0D69885", model = "csc_stu_party_f_00", outfit = 0x7702D97D, fits = "" },
+    { kind = "work", num = "14B", variant = "779DD32B", item = "E0D69885", model = "hc_jasonsmom", outfit = 0xCB342E9D, fits = "" },
+    { kind = "work", num = "15A", variant = "44E21C90", item = "EAF9D04F", model = "cs_byron_dugal", outfit = 0xBE0F4F9A, fits = "" },
+    { kind = "work", num = "15B", variant = "4C281F72", item = "EAF9D04F", model = "csc_eco_frack_m_00", outfit = 0x37152547, fits = "" },
+    { kind = "work", num = "15C", variant = "844B8C92", item = "EAF9D04F", model = "s_m_x_aa_farmworkermigrant_00", outfit = 0x5C14045B, fits = "" },
+    { kind = "work", num = "15D", variant = "B8CCC339", item = "EAF9D04F", model = "m_air_scope_m_00", outfit = 0xC9C22D01, fits = "" },
+    { kind = "disposable", num = "1A", variant = "31F79A64", item = "17A43EEA", model = "cs_nicole", outfit = 0x60B769EA, fits = "L" },
+    { kind = "disposable", num = "1B", variant = "44E21C90", item = "17A43EEA", model = "player_story000_00", outfit = 0x309C70D9, fits = "L" },
+    { kind = "disposable", num = "2A", variant = "44E21C90", item = "3D087751", model = "player_story000_01", outfit = 0x390B1A4E, fits = "J" },
+    { kind = "disposable", num = "2B", variant = "6FA34840", item = "3D087751", model = "s_m_x_aa_barstaff_00", outfit = 0x5706020F, fits = "J" },
+    { kind = "disposable", num = "3", variant = "44E21C90", item = "8C8642BF", model = "player_story000_01", outfit = 0xA88C7397, fits = "J" },
+    { kind = "disposable", num = "4A", variant = "44E21C90", item = "C0310122", model = "cs_todd_schrader", outfit = 0x694370A4, fits = "" },
+    { kind = "disposable", num = "4B", variant = "B8CCC339", item = "C0310122", model = "cs_todd_schrader", outfit = 0x86982B4D, fits = "" },
+    { kind = "disposable", num = "5", variant = "44E21C90", item = "F5F4FF48", model = "cs_emelda", outfit = 0xA7012282, fits = "" },
+    { kind = "chemical", num = "1", variant = "44E21C90", item = "245E8B26", model = "player_story000_00", outfit = 0x8E6B92B1, fits = "L" },
+    { kind = "chemical", num = "2", variant = "44E21C90", item = "44DEC54B", model = "player_story000_01", outfit = 0xCC70C113, fits = "J" },
+    { kind = "chemical", num = "3A", variant = "44E21C90", item = "FE616FDA", model = "cs_danny", outfit = 0x7831A6B0, fits = "" },
+    { kind = "chemical", num = "3B", variant = "6FA34840", item = "FE616FDA", model = "cti_deal_rckc_m_00", outfit = 0x77E8A988, fits = "" },
+    { kind = "heatresistant", num = "1", variant = "44E21C90", item = "9178CCD2", model = "cs_fire_marshal", outfit = 0x702999B2, fits = "" },
+    { kind = "casual", num = "1", variant = "44E21C90", item = "33C3FD8B", model = "cs_hotel_widow", outfit = 0x54D8A657, fits = "" },
+    { kind = "casual", num = "2", variant = "44E21C90", item = "3EB23070", model = "cs_bledar", outfit = 0xAE83066F, fits = "" },
+    { kind = "casual", num = "3A", variant = "2DB575F0", item = "4146E0E7", model = "cs_nate", outfit = 0x047062B9, fits = "" },
+    { kind = "casual", num = "3B", variant = "44E21C90", item = "4146E0E7", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x040E57DA, fits = "" },
+    { kind = "casual", num = "4A", variant = "2DB575F0", item = "4DFCD613", model = "cs_nate", outfit = 0x06DFE65C, fits = "" },
+    { kind = "casual", num = "4B", variant = "44E21C90", item = "4DFCD613", model = "a_m_y_aa_cyclist_sport_mixed_mid_00", outfit = 0x6B9DA6EA, fits = "" },
+    { kind = "casual", num = "5", variant = "44E21C90", item = "A3613488", model = "cs_nastydimez_roxyrashad", outfit = 0x62EE8756, fits = "" },
+    { kind = "casual", num = "6", variant = "44E21C90", item = "DD7EAB83", model = "a_m_x_aa_criminalcitycrime_casual_mixed_mid_00", outfit = 0x0447B667, fits = "" },
+    { kind = "casual", num = "7", variant = "44E21C90", item = "F4091F68", model = "cs_andres_deleon", outfit = 0x7BA0D43B, fits = "" },
+    { kind = "casual", num = "8A", variant = "44E21C90", item = "FBBACCDB", model = "a_f_o_aa_cyclist_sports_mixed_mid_00", outfit = 0x9299DE0B, fits = "" },
+    { kind = "casual", num = "8B", variant = "6FA34840", item = "FBBACCDB", model = "cs_baelux", outfit = 0xA77EE42F, fits = "" },
+    { kind = "tactical", num = "1", variant = "44E21C90", item = "4615F86C", model = "player_story000_00", outfit = 0x331EBF68, fits = "L" },
+    { kind = "tactical", num = "2A", variant = "44E21C90", item = "7B3DC03D", model = "player_story000_01", outfit = 0x59735D5E, fits = "J" },
+    { kind = "tactical", num = "2B", variant = "4C281F72", item = "7B3DC03D", model = "cs_kevin_kueh", outfit = 0x8BDB5CA2, fits = "J" },
+    { kind = "tactical", num = "2C", variant = "C8773C72", item = "7B3DC03D", model = "ie_ha_m_00", outfit = 0xD4EFAF17, fits = "J" },
+    { kind = "tactical", num = "3A", variant = "44E21C90", item = "89174C8C", model = "player_story000_01", outfit = 0x39149815, fits = "J" },
+    { kind = "tactical", num = "3B", variant = "4C281F72", item = "89174C8C", model = "g_m_m_cmp_grlab_00", outfit = 0xBCC1131F, fits = "J" },
+    { kind = "tactical", num = "4", variant = "44E21C90", item = "A10F972C", model = "player_story000_00", outfit = 0x2931CF0F, fits = "L" },
+    { kind = "tactical", num = "5A", variant = "44E21C90", item = "D160CBA6", model = "m_bil_pick_f_01", outfit = 0x80D5E0EB, fits = "L" },
+    { kind = "tactical", num = "5B", variant = "4C281F72", item = "D160CBA6", model = "player_story000_00", outfit = 0x78C7B148, fits = "L" },
+    { kind = "tactical", num = "6A", variant = "44E21C90", item = "E3305E00", model = "player_story000_01", outfit = 0x05993367, fits = "J" },
+    { kind = "tactical", num = "6B", variant = "4C281F72", item = "E3305E00", model = "player_story000_01", outfit = 0x41BB282A, fits = "J" },
+    { kind = "tactical", num = "7A", variant = "44E21C90", item = "E91B96F1", model = "player_story000_00", outfit = 0x2837C8CF, fits = "L" },
+    { kind = "tactical", num = "7B", variant = "4C281F72", item = "E91B96F1", model = "m_bil_pick_f_02", outfit = 0x92770AC7, fits = "L" },
+    { kind = "tactical", num = "8", variant = "44E21C90", item = "2C895192", model = "g_f_m_fap_02", outfit = 0x64F5A781, fits = "" },
+    { kind = "tactical", num = "9A", variant = "44E21C90", item = "39B90033", model = "cs_francisco", outfit = 0xEFAF3BA1, fits = "" },
+    { kind = "tactical", num = "9B", variant = "4C281F72", item = "39B90033", model = "cs_bret_vogel", outfit = 0xB5772293, fits = "" },
+    { kind = "tactical", num = "10", variant = "4C281F72", item = "5D23DFDE", model = "m_mny_party_m_01", outfit = 0x0B5DCEEE, fits = "" },
+    { kind = "tactical", num = "11A", variant = "44E21C90", item = "78A5AA26", model = "cs_camila_fuentes", outfit = 0x561C6918, fits = "" },
+    { kind = "tactical", num = "11B", variant = "4C281F72", item = "78A5AA26", model = "g_f_m_fap_02", outfit = 0x2B2C33EF, fits = "" },
+    { kind = "tactical", num = "12A", variant = "44E21C90", item = "90B6AE31", model = "cs_luis", outfit = 0xBCAA23ED, fits = "" },
+    { kind = "tactical", num = "12B", variant = "4C281F72", item = "90B6AE31", model = "cs_kordell", outfit = 0x0E2F698C, fits = "" },
+    { kind = "tactical", num = "12C", variant = "6FA34840", item = "90B6AE31", model = "ie_gange_m_01", outfit = 0x61CEFAF6, fits = "" },
+    { kind = "tactical", num = "13A", variant = "44E21C90", item = "9BA03E4D", model = "cs_jermaine_dukes", outfit = 0x318E7A88, fits = "" },
+    { kind = "tactical", num = "13B", variant = "4C281F72", item = "9BA03E4D", model = "cs_dardan", outfit = 0x84F8AF52, fits = "" },
+    { kind = "tactical", num = "13C", variant = "6FA34840", item = "9BA03E4D", model = "g_m_m_polillanegra_02", outfit = 0x2693884A, fits = "" },
+    { kind = "tactical", num = "14A", variant = "44E21C90", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0x3DA6FDC4, fits = "" },
+    { kind = "tactical", num = "14B", variant = "4C281F72", item = "CB6F3EFA", model = "cs_dirtycop_02", outfit = 0x41252E2C, fits = "" },
+    { kind = "tactical", num = "14C", variant = "C8773C72", item = "CB6F3EFA", model = "a_m_x_aa_griffithranch_mixed_mixed_mid_00", outfit = 0x8E8E9F9A, fits = "" },
+    { kind = "tactical", num = "15A", variant = "44E21C90", item = "D201C70C", model = "g_m_m_fap_02", outfit = 0x41B76C1E, fits = "" },
+    { kind = "tactical", num = "15B", variant = "4C281F72", item = "D201C70C", model = "g_m_m_polillanegra_02", outfit = 0xD65C1ADC, fits = "" },
+    { kind = "tactical", num = "16A", variant = "44E21C90", item = "DAD60A57", model = "cs_raul", outfit = 0x0A92BC95, fits = "" },
+    { kind = "tactical", num = "16B", variant = "4C281F72", item = "DAD60A57", model = "g_m_m_fap_00", outfit = 0x78AF3261, fits = "" },
+    { kind = "tactical", num = "17", variant = "4C281F72", item = "FB605AF8", model = "m_mny_kidnp_f_00", outfit = 0x4EA4ECA7, fits = "" },
+    { kind = "wrap", num = "1", variant = "6FA34840", item = "97B8AB9E", model = "cs_karim", outfit = 0x5531382F, fits = "" },
+    { kind = "wrap", num = "2", variant = "6FA34840", item = "BE26785D", model = "cs_kyle", outfit = 0x915CDE76, fits = "" },
+    { kind = "novelty", num = "1", variant = "44E21C90", item = "13CD142B", model = "cs_raina", outfit = 0x359885AF, fits = "" },
+    { kind = "novelty", num = "2", variant = "44E21C90", item = "23A0040F", model = "ag_beu_m_00", outfit = 0x90B459CA, fits = "" },
+    { kind = "sports", num = "1", variant = "44E21C90", item = "244B45C4", model = "player_story000_00", outfit = 0x42A7D366, fits = "L" },
+    { kind = "sports", num = "2", variant = "44E21C90", item = "994934AD", model = "player_story000_01", outfit = 0x938433BE, fits = "J" },
+    { kind = "sports", num = "3A", variant = "30F6AE8B", item = "BE0CA13F", model = "player_story000_01", outfit = 0xDF2A68CA, fits = "J" },
+    { kind = "sports", num = "3B", variant = "44E21C90", item = "BE0CA13F", model = "player_story000_01", outfit = 0x64637823, fits = "J" },
+    { kind = "sports", num = "4", variant = "44E21C90", item = "CAAE4E2B", model = "player_story000_01", outfit = 0x7A719762, fits = "J" },
+    { kind = "sports", num = "5A", variant = "44E21C90", item = "CFEC6B4A", model = "a_f_x_aa_mountainbiker_sport_mixed_mid_00", outfit = 0x3716766E, fits = "L" },
+    { kind = "sports", num = "5B", variant = "4C281F72", item = "CFEC6B4A", model = "player_story000_00", outfit = 0x487D0965, fits = "L" },
+    { kind = "sports", num = "6A", variant = "44E21C90", item = "EE156D7E", model = "player_story000_00", outfit = 0x53E06676, fits = "L" },
+    { kind = "sports", num = "6B", variant = "4C281F72", item = "EE156D7E", model = "player_story000_00", outfit = 0x28631EDD, fits = "L" },
+    { kind = "sports", num = "7A", variant = "44E21C90", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0x1387FD2B, fits = "" },
+    { kind = "sports", num = "7B", variant = "4C281F72", item = "084397D7", model = "cs_ricky_miller", outfit = 0xDCAA685F, fits = "" },
+    { kind = "sports", num = "7C", variant = "6FA34840", item = "084397D7", model = "a_m_o_aa_golfer_sport_mixed_mid_00", outfit = 0x06C19344, fits = "" },
+    { kind = "sports", num = "7D", variant = "B8CCC339", item = "084397D7", model = "a_m_x_aa_golfer_sport_mixed_mid_00", outfit = 0x0B768B79, fits = "" },
+    { kind = "sports", num = "8A", variant = "44E21C90", item = "16E124A7", model = "a_f_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x214D9546, fits = "" },
+    { kind = "sports", num = "8B", variant = "4C281F72", item = "16E124A7", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x59A92609, fits = "" },
+    { kind = "sports", num = "9", variant = "44E21C90", item = "18AFB80A", model = "cs_papa_audacity", outfit = 0x5AD88A2A, fits = "" },
+    { kind = "sports", num = "10", variant = "44E21C90", item = "2CA024C0", model = "cs_brittney_billysgang", outfit = 0x0B59A9F5, fits = "" },
+    { kind = "sports", num = "11", variant = "44E21C90", item = "3C8B930D", model = "cs_chart_bestman", outfit = 0x33971FD2, fits = "" },
+    { kind = "sports", num = "12", variant = "44E21C90", item = "515987EA", model = "cs_asher_billysgang", outfit = 0x2F442BBD, fits = "" },
+    { kind = "sports", num = "13A", variant = "30F6AE8B", item = "53A416EA", model = "cs_ej_billysgang", outfit = 0x7D742A5F, fits = "" },
+    { kind = "sports", num = "13B", variant = "44E21C90", item = "53A416EA", model = "cs_loz_billysgang", outfit = 0x0AC577CB, fits = "" },
+    { kind = "sports", num = "14A", variant = "30F6AE8B", item = "6B654C49", model = "cs_amb_race_organizer", outfit = 0x08E167CE, fits = "" },
+    { kind = "sports", num = "14B", variant = "44E21C90", item = "6B654C49", model = "a_m_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x74097D78, fits = "" },
+    { kind = "sports", num = "15A", variant = "44E21C90", item = "759BB6B6", model = "cs_brittney_billysgang", outfit = 0x1EE95114, fits = "" },
+    { kind = "sports", num = "15B", variant = "4C281F72", item = "759BB6B6", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x04CE7C51, fits = "" },
+    { kind = "sports", num = "16", variant = "30F6AE8B", item = "8ECC4464", model = "a_m_y_aa_motocrosscity_casual_mixed_mid_00", outfit = 0x03AB5708, fits = "" },
+    { kind = "sports", num = "17", variant = "44E21C90", item = "8F60C264", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0x8E4E2AC3, fits = "" },
+    { kind = "sports", num = "18", variant = "44E21C90", item = "AE483143", model = "cs_bailey_moore", outfit = 0x86363AF1, fits = "" },
+    { kind = "sports", num = "19", variant = "44E21C90", item = "B081EFCC", model = "cs_billy", outfit = 0x22C34FDD, fits = "" },
+    { kind = "sports", num = "20A", variant = "30F6AE8B", item = "C79EFA12", model = "cs_asher_billysgang", outfit = 0x01014F38, fits = "" },
+    { kind = "sports", num = "20B", variant = "44E21C90", item = "C79EFA12", model = "a_m_x_aa_motocrossrace_sport_mixed_mid_00", outfit = 0x1BE0F91E, fits = "" },
+    { kind = "sports", num = "21A", variant = "44E21C90", item = "D047460F", model = "a_f_x_aa_motorcyclesport_casual_mixed_mid_00", outfit = 0xD3319918, fits = "" },
+    { kind = "sports", num = "21B", variant = "4C281F72", item = "D047460F", model = "cs_jojo", outfit = 0x2D5917E8, fits = "" },
+}
+-- GLOVES END
+
+local by_key: { [string]: Glove } = {}
+local glove_items: { [string]: boolean } = {} -- item hashes (8 hex digits) of every glove
+do
+    for _, g in GLOVES do
+        g.key = g.variant .. g.item
+        g.name = KIND_NAMES[g.kind] .. " " .. g.num
+        local n = tonumber(string.match(g.num, "%d+")) or 1 -- every colour of a pair costs the same
+        local base = BASE_PRICE[g.kind]
+        g.price = math.floor((base + base * ((n * 37) % 5) / 10) / 5 + 0.5) * 5
+        if g.price < base then
+            g.price = base
+        end
+        by_key[g.key :: string] = g
+        glove_items[g.item] = true
+    end
+end
+
+-- Helpers -------------------------------------------------------------------
+
+local function log(message: string)
+    vise.log("purchasable_gloves: " .. message)
+end
+
+local failed: { [string]: boolean } = {}
+local function call(name: string, sig: string, ...: any): any
+    local r = table.pack(pcall(vise.native.call, name, sig, ...))
+    if not r[1] then
+        if not failed[name] then
+            failed[name] = true
+            log(name .. " failed: " .. tostring(r[2]))
+        end
+        return nil
+    end
+    return r[2]
+end
+
+local function notify(text: string)
+    pcall(UI.notify, text)
+end
+
+local function player(): string?
+    local p = call("PLAYER::PLAYER_PED_ID", "->h")
+    if type(p) == "string" and vise.native.handle_valid(p) then
+        return p
+    end
+    return nil
+end
+
+local LUCIA_MODEL = string.upper(vise.mm3_64("player_story000_00"))
+local JASON_MODEL = string.upper(vise.mm3_64("player_story000_01"))
+
+-- "J" or "L" for the lead the player is, nil for anyone else.
+local function who(ped: string): string?
+    local m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped)
+    if type(m) ~= "string" then
+        return nil
+    end
+    m = string.upper(m)
+    if m == JASON_MODEL then
+        return "J"
+    elseif m == LUCIA_MODEL then
+        return "L"
+    end
+    return nil
+end
+
+local function money_text(n: number): string
+    local s = tostring(math.floor(n))
+    local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    if out:sub(1, 1) == "," then
+        out = out:sub(2)
+    end
+    return "$" .. out
+end
+
+-- Owned and worn (kept in the story save) ----------------------------------------
+
+local SAVE_NAME = "Purchasable Gloves"
+local owned: { [string]: boolean } = {}
+local worn: { [string]: string } = {} -- "J" / "L" -> glove key
+local save_gen = -1
+local use_story_save = true
+
+local function encode(): string
+    local keys = {}
+    for k in pairs(owned) do
+        table.insert(keys, k)
+    end
+    table.sort(keys)
+    return "1|o=" .. table.concat(keys, ",") .. "|j=" .. (worn.J or "") .. "|l=" .. (worn.L or "")
+end
+
+local function decode(payload: string?)
+    owned, worn = {}, {}
+    if payload == nil then
+        return
+    end
+    for part in string.gmatch(payload, "[^|]+") do
+        local tag, rest = string.match(part, "^(%a)=(.*)$")
+        if tag == "o" and rest ~= nil then
+            for k in string.gmatch(rest, "[^,]+") do
+                if by_key[k] then
+                    owned[k] = true
+                end
+            end
+        elseif (tag == "j" or tag == "l") and rest ~= nil and by_key[rest] then
+            worn[string.upper(tag)] = rest
+        end
+    end
+end
+
+local function save()
+    local payload = encode()
+    if use_story_save then
+        local ok, done = pcall(vise.gameui.save_set, SAVE_NAME, save_gen, payload)
+        if ok and done then
+            return
+        end
+        log("story save refused the data (" .. tostring(done) .. "); kept in .data instead")
+    end
+    vise.storage.set("owned_and_worn", payload)
+end
+
+-- Picks up the data of a story save the player just loaded. True when it changed.
+local function read_save(): boolean
+    if not use_story_save then
+        return false
+    end
+    local ok, gen, payload = pcall(vise.gameui.save_get, SAVE_NAME)
+    if not ok or type(gen) ~= "number" then
+        use_story_save = false
+        log("story saves unavailable; keeping gloves in .data")
+        local v = vise.storage.get("owned_and_worn")
+        decode(if type(v) == "string" then v else nil)
+        return true
+    end
+    if gen == save_gen then
+        return false
+    end
+    save_gen = gen
+    decode(if type(payload) == "string" then payload else nil)
+    return true
+end
+
+-- Pinned spots (stores and wardrobes) ------------------------------------------
+
+type Spot = { kind: string, tier: string?, x: number, y: number, z: number }
+local spots: { Spot } = {}
+do
+    local saved = vise.storage.get("spots")
+    if type(saved) == "table" then
+        for _, s in ipairs(saved :: { any }) do
+            if type(s) == "table" and type(s.x) == "number" and type(s.y) == "number" and type(s.z) == "number"
+                and (s.kind == "store" or s.kind == "wardrobe") then
+                table.insert(spots, { kind = s.kind, tier = if TIERS[s.tier] then s.tier else nil, x = s.x, y = s.y, z = s.z })
+            end
+        end
+    end
+end
+
+local function save_spots()
+    vise.storage.set("spots", spots)
+end
+
+local function position(ped: string): (number?, number?, number?)
+    local ok, x, y, z = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+        return x, y, z
+    end
+    return nil, nil, nil
+end
+
+local function nearest_store(x: number, y: number, radius: number): ({ name: string, tier: string, x: number, y: number }?, number)
+    local best, best_d = nil, radius
+    for _, s in STORES do
+        local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
+        if d <= best_d then
+            best, best_d = s, d
+        end
+    end
+    return best, best_d
+end
+
+-- Dressing ------------------------------------------------------------------------
+-- The player's look is copied, every glove taken out, the new pair put in, and
+-- the result loaded and put on (see the VISE cookbook, "Dressing a Ped in a
+-- Model's Outfit").
+
+local NONE16 = string.rep("\0", 16)
+local NO_ITEM = "0x0000000000000000"
+
+type Job = {
+    glove: Glove?, -- nil: take gloves off
+    step: string, -- "request" | "streaming" | "loading"
+    request: string?, coll: number?, look: string?,
+    waited: number, fit_failed: boolean,
+}
+local job: Job? = nil
+local misses = 0 -- dressings in a row that did not leave the gloves on
+
+local function release(j: Job)
+    if j.coll ~= nil then
+        call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", j.coll)
+        j.coll = nil
+    end
+    if j.request ~= nil then
+        call("MISC::_RELEASE_OUTFIT_REQUEST", "h->", j.request)
+        j.request = nil
+    end
+end
+
+-- The player's look as a list of pieces ("0x<variant><item>").
+local function pieces_of(c: number): { string }
+    local out = {}
+    for i = 0, 1023 do
+        local piece = call("VISE::_GET_OUTFIT_COLLECTION_ITEM", "i32,i32->u64", c, i)
+        if type(piece) ~= "string" or piece == NO_ITEM then
+            break
+        end
+        table.insert(out, string.upper(piece))
+    end
+    return out
+end
+
+local function is_glove(piece: string): boolean
+    return glove_items[string.sub(piece, -8)] == true
+end
+
+-- The glove key the player wears now (nil: none), or false when it can't be read.
+local function wearing(ped: string): string | boolean | nil
+    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(c) ~= "number" then
+        return false
+    end
+    local found: string? = nil
+    local ok = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
+    for _, piece in pieces_of(c) do
+        if is_glove(piece) then
+            found = string.sub(piece, 3)
+            break
+        end
+    end
+    call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
+    if ok ~= true then
+        return false
+    end
+    return found
+end
+
+-- Builds the new look and starts loading it. False when it could not.
+local function build_look(j: Job, ped: string): boolean
+    local mine = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(mine) ~= "number" then
+        return false
+    end
+    local copied = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, mine)
+    local pieces = pieces_of(mine)
+    call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", mine)
+    if copied ~= true or #pieces == 0 then
+        return false
+    end
+    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(c) ~= "number" then
+        return false
+    end
+    j.coll = c
+    for _, piece in pieces do
+        if not is_glove(piece) then
+            call("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, piece)
+        end
+    end
+    local g = j.glove
+    if g ~= nil then
+        local took = call("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, "0x" .. (g.key :: string))
+        if took ~= true then
+            j.fit_failed = true
+            return false
+        end
+    end
+    return call("VISE::_LOAD_OUTFIT_COLLECTION", "i32->b", c) == true
+end
+
+local function start_job(glove: Glove?)
+    if job ~= nil then
+        release(job)
+    end
+    job = { glove = glove, step = if glove then "request" else "build", waited = 0, fit_failed = false }
+end
+
+local function finish(j: Job, ok: boolean)
+    release(j)
+    job = nil
+    if ok then
+        return
+    end
+    if j.fit_failed then
+        log("the game did not take " .. tostring(j.glove and j.glove.name))
+    end
+end
+
+local function step_job(dt: number, ped: string)
+    local j = job
+    if j == nil then
+        return
+    end
+    j.waited += dt
+    if j.waited > GIVE_UP_SECONDS then
+        log("dressing took too long; dropped")
+        finish(j, false)
+        return
+    end
+    local g = j.glove
+    if j.step == "request" and g ~= nil then
+        local req = call("VISE::_REQUEST_MODEL_OUTFIT", "u64,u32->h", vise.mm3_64(g.model), g.outfit)
+        if type(req) ~= "string" or req == NONE16 then
+            log("the game refused the outfit that carries " .. tostring(g.name))
+            j.fit_failed = true
+            finish(j, false)
+            return
+        end
+        j.request, j.step = req, "streaming"
+    elseif j.step == "streaming" then
+        if call("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", j.request) == true then
+            j.step = "build"
+        end
+    elseif j.step == "build" then
+        if build_look(j, ped) then
+            j.step = "loading"
+        else
+            finish(j, false)
+        end
+    elseif j.step == "loading" then
+        j.look = j.look or call("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION", "i32->h", j.coll)
+        if j.look ~= nil and call("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", j.look) == true then
+            call("INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED", "h,h,b->b", ped, j.look, false)
+            finish(j, true)
+        end
+    end
+end
+
+-- The menus -----------------------------------------------------------------------
+
+type Menu = {
+    where: string, -- "store" | "wardrobe"
+    tier: string?,
+    level: string, -- "kinds" | "pairs"
+    kinds: { string },
+    kind: string?,
+    page: number,
+    rows: { any }, -- what each row does: a kind, a Glove, "off" or "more"
+}
+local menu: Menu? = nil
+local lead: string? = nil -- "J" / "L" while the player is one of the leads
+
+local function pairs_for(m: Menu, kind: string): { Glove }
+    local out = {}
+    for _, g in GLOVES do
+        if g.kind == kind and (m.where == "store" or owned[g.key :: string]) then
+            table.insert(out, g)
+        end
+    end
+    -- pairs sure to fit the lead you play first, otherwise in list order
+    local fit_first: { Glove } = {}
+    for pass = 1, 2 do
+        for _, g in out do
+            local fits = lead ~= nil and string.find(g.fits, lead :: string, 1, true) ~= nil
+            if fits == (pass == 1) then
+                table.insert(fit_first, g)
+            end
+        end
+    end
+    return fit_first
+end
+
+local function open_menu(m: Menu, highlight: number?)
+    local rows: { ListMenu.Row } = {}
+    m.rows = {}
+    local function add(text: string, what: any)
+        table.insert(rows, text)
+        table.insert(m.rows, what)
+    end
+    if m.level == "kinds" then
+        if lead ~= nil and worn[lead :: string] ~= nil then
+            add(TAKE_OFF, "off")
+        end
+        for _, k in m.kinds do
+            add(KIND_NAMES[k], k)
+        end
+    else
+        local list = pairs_for(m, m.kind :: string)
+        local first = (m.page - 1) * PAGE_SIZE + 1
+        for i = first, math.min(#list, first + PAGE_SIZE - 1) do
+            local g = list[i]
+            local key = g.key :: string
+            local tag = if lead ~= nil and worn[lead :: string] == key then WEARING
+                elseif owned[key] then OWNED
+                else money_text(g.price :: number)
+            local text = if m.where == "store" then (g.name :: string) .. "  " .. tag
+                else (g.name :: string) .. (if tag == WEARING then "  " .. WEARING else "")
+            add(text, g)
+        end
+        if #list > first + PAGE_SIZE - 1 then
+            add(MORE, "more")
+        end
+    end
+    if #rows == 0 then
+        notify(NONE_OWNED)
+        menu = nil
+        return
+    end
+    local ok, why = ListMenu.open(rows, { highlight = math.min(highlight or 1, #rows) })
+    if not ok then
+        log("no list: " .. tostring(why))
+        menu = nil
+        return
+    end
+    menu = m
+end
+
+local function open_place(where: string, tier: string?)
+    local kinds: { string } = {}
+    if where == "store" then
+        kinds = TIERS[tier or "street"]
+    else
+        local seen: { [string]: boolean } = {}
+        for _, g in GLOVES do
+            if owned[g.key :: string] and not seen[g.kind] then
+                seen[g.kind] = true
+            end
+        end
+        for _, k in { "work", "disposable", "chemical", "heatresistant", "casual", "tactical", "wrap", "novelty", "sports" } do
+            if seen[k] then
+                table.insert(kinds, k)
+            end
+        end
+    end
+    open_menu({ where = where, tier = tier, level = "kinds", kinds = kinds, page = 1, rows = {} })
+end
+
+local function wear(g: Glove?)
+    if lead == nil then
+        return
+    end
+    worn[lead :: string] = if g then g.key else nil
+    misses = 0
+    save()
+    start_job(g)
+end
+
+local function pick(m: Menu, row: number)
+    local what = m.rows[row]
+    if what == "off" then
+        wear(nil)
+        return
+    elseif what == "more" then
+        m.page += 1
+        open_menu(m)
+        return
+    elseif type(what) == "string" then
+        m.level, m.kind, m.page = "pairs", what, 1
+        open_menu(m)
+        return
+    end
+    local g = what :: Glove
+    local key = g.key :: string
+    if not owned[key] then
+        local price = g.price :: number
+        local wallet = call("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, 0)
+        if type(wallet) ~= "number" or wallet < 0 then
+            log("could not read the wallet")
+            open_menu(m, row)
+            return
+        end
+        if wallet < price then
+            notify(NO_MONEY)
+            open_menu(m, row)
+            return
+        end
+        local after = call("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, -price)
+        if type(after) ~= "number" or after < 0 then
+            log("payment failed")
+            open_menu(m, row)
+            return
+        end
+        owned[key] = true
+        log(string.format("bought %s for $%d", g.name :: string, price))
+    end
+    wear(g)
+    open_menu(m, row) -- the row now says Wearing
+end
+
+-- VISE menu: pin spots ----------------------------------------------------------------
+
+local bridge = MenuBridge.new()
+local page = bridge:add_menu("purchasable_gloves", "Gloves", "Put the gloves prompt where you stand.")
+local pending: string? = nil -- an action from the VISE menu, done on the next tick
+
+for _, a in {
+    { "store_here", "Put Gloves Shelf Here", "A store's tier comes from the store you're in." },
+    { "thrift_here", "Thrift Gloves Shelf Here", "" },
+    { "street_here", "Street Gloves Shelf Here", "" },
+    { "sports_here", "Sports Gloves Shelf Here", "" },
+    { "designer_here", "Designer Gloves Shelf Here", "" },
+    { "wardrobe_here", "Put Wardrobe Here", "" },
+    { "remove_here", "Remove Spot Here", "The nearest pinned spot within 5 m." },
+} do
+    local id = a[1]
+    page:add_action(id, a[2], a[3], function()
+        pending = id
+    end)
+end
+bridge:sync(true)
+
+local function do_pending(ped: string)
+    local action = pending
+    pending = nil
+    if action == nil then
+        return
+    end
+    local x, y, z = position(ped)
+    if x == nil or y == nil or z == nil then
+        return
+    end
+    if action == "remove_here" then
+        local best, best_d = nil, 5
+        for i, s in spots do
+            local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2 + (s.z - z) ^ 2)
+            if d <= best_d then
+                best, best_d = i, d
+            end
+        end
+        if best ~= nil then
+            table.remove(spots, best)
+            save_spots()
+            notify("Spot removed.")
+        end
+        return
+    end
+    local spot: Spot = { kind = "store", x = x, y = y, z = z }
+    if action == "wardrobe_here" then
+        spot.kind = "wardrobe"
+    elseif action == "store_here" then
+        local s = nearest_store(x, y, STORE_RADIUS * 2)
+        spot.tier = if s then s.tier else "street"
+    else
+        spot.tier = string.match(action, "^(%a+)_here$")
+    end
+    table.insert(spots, spot)
+    save_spots()
+    notify(if spot.kind == "wardrobe" then "Wardrobe set." else "Gloves shelf set.")
+end
+
+-- The prompt -------------------------------------------------------------------------
+
+type Place = { where: string, tier: string?, id: string, x: number, y: number, z: number }
+local place: Place? = nil -- where the prompt is now
+local prompt_id: number? = nil
+
+local function drop_prompt()
+    if prompt_id ~= nil then
+        pcall(Prompt.remove, prompt_id)
+        prompt_id = nil
+    end
+    place = nil
+end
+
+-- Where the player is: a pinned spot, then a known store. nil: nowhere.
+local function find_place(ped: string): Place?
+    local x, y, z = position(ped)
+    if x == nil or y == nil or z == nil then
+        return nil
+    end
+    for i, s in spots do
+        if math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2 + (s.z - z) ^ 2) <= SPOT_RADIUS then
+            return { where = s.kind, tier = s.tier, id = "spot" .. i, x = s.x, y = s.y, z = s.z }
+        end
+    end
+    local store = nearest_store(x, y, STORE_RADIUS)
+    if store == nil then
+        return nil
+    end
+    -- a store with a pinned shelf shows the prompt only at the shelf
+    for _, s in spots do
+        if s.kind == "store" and math.sqrt((s.x - store.x) ^ 2 + (s.y - store.y) ^ 2) <= STORE_RADIUS then
+            return nil
+        end
+    end
+    -- inside the building (when the game says so)
+    local interior = call("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+    if interior == 0 then
+        return nil
+    end
+    -- the prompt stays where the player came in
+    if place ~= nil and place.id == store.name then
+        return place
+    end
+    return { where = "store", tier = store.tier, id = store.name, x = x, y = y, z = z }
+end
+
+local function keep_prompt(ped: string)
+    local on_foot = call("PED::IS_PED_ON_FOOT", "h->b", ped) == true
+    local here = if on_foot and menu == nil and not ListMenu.is_open() then find_place(ped) else nil
+    if here == nil then
+        if menu == nil then
+            drop_prompt()
+        end
+        return
+    end
+    if place ~= nil and place.id == here.id and prompt_id ~= nil and Prompt.exists(prompt_id) then
+        return
+    end
+    drop_prompt()
+    local id, why = Prompt.at(here.x, here.y, here.z, if here.where == "store" then STORE_PROMPT else WARDROBE_PROMPT)
+    if id == nil then
+        log("no prompt: " .. tostring(why))
+        return
+    end
+    prompt_id, place = id, here
+end
+
+-- Main ---------------------------------------------------------------------------------
+
+if not vise.native.available() then
+    log("natives are not available here (offline host); nothing to do")
+    return
+end
+
+vise.on_unload(function(reason: string)
+    if reason == "shutdown" then
+        return
+    end
+    pcall(Prompt.remove_all)
+    pcall(ListMenu.close)
+    if job ~= nil then
+        pcall(release, job)
+    end
+end)
+
+log(string.format("loaded; %d gloves, %d known stores, %d pinned spots", #GLOVES, #STORES, #spots))
+
+local check_in = 0
+
+vise.on_tick(function(dt: number)
+    UI.tick(dt)
+    local cmd = bridge:poll()
+    if cmd ~= nil then
+        log("menu: " .. tostring(cmd.item_id))
+    end
+
+    local ok, err = pcall(function()
+        local ped = player()
+        if ped == nil then
+            return
+        end
+        if read_save() then
+            misses = 0
+            check_in = 0
+        end
+        lead = who(ped)
+        do_pending(ped)
+
+        -- the list menu
+        local event, row = ListMenu.update()
+        local m = menu
+        if m ~= nil then
+            if event == "picked" and row ~= nil then
+                menu = nil
+                pick(m, row)
+            elseif event == "back" then
+                menu = nil
+                if m.level == "pairs" then
+                    m.level, m.page = "kinds", 1
+                    open_menu(m)
+                end
+            elseif not ListMenu.is_open() and event == nil then
+                menu = nil
+            end
+        end
+
+        if lead == nil then
+            drop_prompt()
+            if menu ~= nil then
+                pcall(ListMenu.close)
+                menu = nil
+            end
+            return
+        end
+
+        keep_prompt(ped)
+        if prompt_id ~= nil and place ~= nil and menu == nil and Prompt.pressed(prompt_id) then
+            open_place(place.where, place.tier)
+        end
+
+        -- dressing, and keeping the gloves on
+        if job ~= nil then
+            step_job(dt, ped)
+            return
+        end
+        check_in -= dt
+        if check_in > 0 then
+            return
+        end
+        check_in = CHECK_SECONDS
+        local want = worn[lead :: string]
+        if call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true then
+            return
+        end
+        local now = wearing(ped)
+        if now == false then
+            return
+        end
+        if want == nil or now == want then
+            misses = 0
+        elseif misses < 2 then
+            -- not on (the game re-dressed the lead): put them back
+            misses += 1
+            start_job(by_key[want])
+        elseif misses == 2 then
+            -- twice and they did not stay on: they don't fit this lead
+            misses += 1
+            log(tostring(by_key[want].name) .. " did not stay on")
+            notify(NO_FIT)
+        end
+    end)
+    if not ok then
+        log("tick: " .. tostring(err))
+        if job ~= nil then
+            pcall(release, job)
+            job = nil
+        end
+    end
+end)
