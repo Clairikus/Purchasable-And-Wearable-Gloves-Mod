@@ -24,6 +24,9 @@ ORDER = ["work", "disposable", "chemical", "heatresistant", "casual", "tactical"
 def main(paths):
     kind = {}  # item hash -> glove kind
     sources = collections.defaultdict(list)  # (variant, item) -> [(model, outfit)]
+    # The dumps list each outfit by its own id; the game is asked for it by the
+    # id its "T ... alias" row points to (VISE::_REQUEST_MODEL_OUTFIT refuses the other).
+    alias = {}  # (model, outfit id) -> id to ask for
     files = [[line.rstrip("\n").split("\t") for line in open(p, encoding="utf-8")] for p in paths]
     for rows in files:
         for p in rows:
@@ -34,6 +37,8 @@ def main(paths):
         for p in rows:
             if p[0] == "M":
                 model = p[1]
+            elif p[0] == "T" and len(p) >= 4 and p[3] == "alias":
+                alias[(model, p[1])] = p[2]
             elif p[0] == "O" and len(p) >= 4:
                 for piece in p[3].split(","):
                     if len(piece) == 16 and piece[8:] in kind:
@@ -43,7 +48,7 @@ def main(paths):
 
     def rank(mo):
         m = mo[0]
-        return (0 if m in (LUCIA, JASON) else 1 if m.startswith("cs_") else 2, mo)
+        return (0 if mo in alias else 1, 0 if m in (LUCIA, JASON) else 1 if m.startswith("cs_") else 2, mo)
 
     def worn_by(item):
         who = set()
@@ -62,6 +67,7 @@ def main(paths):
             variants = sorted(v for (v, i) in sources if i == item)
             for j, v in enumerate(variants):
                 model, outfit = sorted(sources[(v, item)], key=rank)[0]
+                outfit = alias.get((model, outfit), outfit)
                 num = f"{n}{chr(65 + j)}" if len(variants) > 1 else f"{n}"
                 print(
                     f'    {{ kind = "{k}", num = "{num}", variant = "{v.upper()}", item = "{item.upper()}", '
