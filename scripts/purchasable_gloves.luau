@@ -40,6 +40,8 @@ local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
 local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
 local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
+local HATS_AHEAD = 0.7 -- Gloves Next To Hats: metres in front of the player ...
+local HATS_UP = -0.1 -- ... and up from the player's middle (about table height)
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
 local SETUP_PRESS = "DPAD_UP" -- ... and press this
@@ -889,6 +891,12 @@ local function do_pending(ped: string)
         spot.tier = if s then s.tier else "street"
         if action == "hats_here" then
             probe_prompt_target(ped)
+            -- on the display in front of the player, not at their feet
+            local ok, fx, fy = pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+            if ok and type(fx) == "number" and type(fy) == "number" then
+                spot.x, spot.y = x + fx * HATS_AHEAD, y + fy * HATS_AHEAD
+            end
+            spot.z = z + HATS_UP
         end
     else
         spot.tier = string.match(action, "^(%a+)_here$")
@@ -914,6 +922,57 @@ local function drop_prompt()
 end
 
 -- Where the player is: a pinned spot, then a known store. nil: nowhere.
+-- The store's cashier: clothing stores are staffed by shopkeeper models of
+-- their own, standing behind the till. The prompt goes on the counter in front
+-- of them.
+local KEEPER_MODELS: { [string]: boolean } = {}
+for _, name in {
+    "shopkeeperclothinghigh_00", "shopkeeperclothingmid_00", "shopkeeperclothingstorefashion_00",
+    "shopkeeperthrifthip_00", "shopkeepereris_00", "clothingshoplow_00",
+    "shopkeepershoestafflow_00", "shopkeepershoestaffmall_00",
+} do
+    KEEPER_MODELS[string.upper(vise.mm3_64("s_f_x_aa_" .. name))] = true
+    KEEPER_MODELS[string.upper(vise.mm3_64("s_m_x_aa_" .. name))] = true
+end
+local COUNTER_AHEAD = 0.75 -- metres in front of the cashier: on the counter
+local SCAN_STEP = 4 -- metres between the points searched for the cashier
+local SCAN_SPAN = 3 -- points each way from the player (a 7 x 7 grid, 24 m across)
+
+local counters: { [string]: { x: number, y: number, z: number } } = {} -- store name -> prompt spot
+local scan_index = 0
+local said_counter: { [string]: boolean } = {}
+
+-- A few searches a tick round the player; the cashier's counter once found.
+local function look_for_counter(store_name: string, ped: string, px: number, py: number, pz: number)
+    local side = SCAN_SPAN * 2 + 1
+    for _ = 1, 4 do
+        scan_index = (scan_index + 1) % (side * side)
+        local gx = (scan_index % side) - SCAN_SPAN
+        local gy = (scan_index // side) - SCAN_SPAN
+        local out = buffer.create(16)
+        local ok, found = pcall(vise.native.call, "PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b",
+            px + gx * SCAN_STEP, py + gy * SCAN_STEP, pz, SCAN_STEP * 0.75, true, true, out, false, false, false, false)
+        if ok and found == true then
+            local h = buffer.readstring(out, 0, 16)
+            if h ~= ped and vise.native.handle_valid(h) then
+                local m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
+                if type(m) == "string" and KEEPER_MODELS[string.upper(m)] then
+                    local kx, ky, kz = position(h)
+                    local okf, fx, fy = pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
+                    if kx ~= nil and ky ~= nil and kz ~= nil and okf and type(fx) == "number" and type(fy) == "number" then
+                        counters[store_name] = { x = kx + fx * COUNTER_AHEAD, y = ky + fy * COUNTER_AHEAD, z = kz }
+                        if not said_counter[store_name] then
+                            said_counter[store_name] = true
+                            log(string.format("cashier found in %s at %.1f, %.1f, %.1f", store_name, kx, ky, kz))
+                        end
+                        return
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function find_place(ped: string): Place?
     local x, y, z = position(ped)
     if x == nil or y == nil or z == nil then
@@ -939,7 +998,16 @@ local function find_place(ped: string): Place?
     if type(interior) ~= "number" or interior == 0 then
         return nil
     end
-    -- the prompt stays where the player came in
+    -- on the counter in front of the cashier once they are found
+    local c = counters[store.name]
+    if c == nil then
+        look_for_counter(store.name, ped, x, y, z)
+        c = counters[store.name]
+    end
+    if c ~= nil then
+        return { where = "store", tier = store.tier, id = store.name .. " counter", x = c.x, y = c.y, z = c.z }
+    end
+    -- until then, where the player came in
     if place ~= nil and place.id == store.name then
         return place
     end
