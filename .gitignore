@@ -1,0 +1,4 @@
+# VISE writes per-script data here at runtime
+.data/
+*.log
+logs/
