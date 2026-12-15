@@ -925,14 +925,28 @@ end
 -- The store's cashier: clothing stores are staffed by shopkeeper models of
 -- their own, standing behind the till. The prompt goes on the counter in front
 -- of them.
+-- One spelling for a 64-bit hash however it comes back: upper-case hex, no 0x, no leading zeros.
+local function hash_key(v: any): string
+    local t: string
+    if type(v) == "number" then
+        t = string.format("%X", v)
+    else
+        t = string.upper(tostring(v))
+        if string.sub(t, 1, 2) == "0X" then
+            t = string.sub(t, 3)
+        end
+    end
+    t = string.gsub(t, "^0+", "")
+    return t
+end
 local KEEPER_MODELS: { [string]: boolean } = {}
 for _, name in {
     "shopkeeperclothinghigh_00", "shopkeeperclothingmid_00", "shopkeeperclothingstorefashion_00",
     "shopkeeperthrifthip_00", "shopkeepereris_00", "clothingshoplow_00",
     "shopkeepershoestafflow_00", "shopkeepershoestaffmall_00",
 } do
-    KEEPER_MODELS[string.upper(vise.mm3_64("s_f_x_aa_" .. name))] = true
-    KEEPER_MODELS[string.upper(vise.mm3_64("s_m_x_aa_" .. name))] = true
+    KEEPER_MODELS[hash_key(vise.mm3_64("s_f_x_aa_" .. name))] = true
+    KEEPER_MODELS[hash_key(vise.mm3_64("s_m_x_aa_" .. name))] = true
 end
 local COUNTER_AHEAD = 0.75 -- metres in front of the cashier: on the counter
 local SCAN_STEP = 4 -- metres between the points searched for the cashier
@@ -941,6 +955,8 @@ local SCAN_SPAN = 3 -- points each way from the player (a 7 x 7 grid, 24 m acros
 local counters: { [string]: { x: number, y: number, z: number } } = {} -- store name -> prompt spot
 local scan_index = 0
 local said_counter: { [string]: boolean } = {}
+local seen_models: { [string]: boolean } = {} -- diagnostic: each ped model logged once
+local scan_probes, scan_hits, said_scan_error = 0, 0, false
 
 -- A few searches a tick round the player; the cashier's counter once found.
 local function look_for_counter(store_name: string, ped: string, px: number, py: number, pz: number)
@@ -951,12 +967,30 @@ local function look_for_counter(store_name: string, ped: string, px: number, py:
         local gy = (scan_index // side) - SCAN_SPAN
         local out = buffer.create(16)
         local ok, found = pcall(vise.native.call, "PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b",
-            px + gx * SCAN_STEP, py + gy * SCAN_STEP, pz, SCAN_STEP * 0.75, true, true, out, false, false, false, false)
+            px + gx * SCAN_STEP, py + gy * SCAN_STEP, pz, SCAN_STEP * 0.75, true, false, out, false, false, true, false)
+        scan_probes += 1
+        if ok and found == true then
+            scan_hits += 1
+        end
+        if not ok and not said_scan_error then
+            said_scan_error = true
+            log("ped search failed: " .. tostring(found))
+        end
+        if scan_probes % (side * side) == 0 and scan_probes <= 3 * side * side then
+            log(string.format("searched %s for staff: %d of %d spots had someone", store_name, scan_hits, scan_probes))
+        end
         if ok and found == true then
             local h = buffer.readstring(out, 0, 16)
             if h ~= ped and vise.native.handle_valid(h) then
                 local m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-                if type(m) == "string" and KEEPER_MODELS[string.upper(m)] then
+                local key = hash_key(m)
+                if not seen_models[key] then
+                    seen_models[key] = true
+                    local sx, sy, sz = position(h)
+                    log(string.format("ped in %s: model %s (raw %s, %s) at %s, %s, %s; shopkeeper %s", store_name, key,
+                        tostring(m), type(m), tostring(sx), tostring(sy), tostring(sz), tostring(KEEPER_MODELS[key] == true)))
+                end
+                if m ~= nil and KEEPER_MODELS[key] then
                     local kx, ky, kz = position(h)
                     local okf, fx, fy = pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
                     if kx ~= nil and ky ~= nil and kz ~= nil and okf and type(fx) == "number" and type(fy) == "number" then
