@@ -29,11 +29,12 @@ Every pair and its price is in [docs/gloves-list.md](docs/gloves-list.md).
 ### Where the prompt is
 
 The mod knows 11 stores only roughly, as the middle of each building. Walk into one and the prompt
-appears where you are standing. To pin it to the accessories shelf, stand at the shelf and open
-**VISE menu > Extensions & Custom Menus > Gloves**:
+appears where you are standing. To pin it to the accessories shelf, or to add any other store,
+stand at the shelf and press **End** (keyboard) or hold **LB** and press **d-pad up** (controller).
+A setup list opens (the same rows are in **VISE menu > Extensions & Custom Menus > Gloves** when
+vise-menu is installed):
 
-- **Put Gloves Shelf Here** takes the store's tier from the known store you're in.
-- **Thrift / Street / Sports / Designer Gloves Shelf Here** works in any other store.
+- **Thrift / Street / Sports / Designer Gloves Shelf Here** pins a shelf of that kind of store.
 - **Put Wardrobe Here** sets your safehouse wardrobe. You need it for the wardrobe menu.
 - **Remove Spot Here** removes the nearest pinned spot within 5 m.
 

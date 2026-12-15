@@ -16,9 +16,11 @@
 -- Where the prompt shows
 --   The stores in STORES below are known only roughly (the middle of the
 --   building). Walk in and the prompt appears where you are standing. To pin
---   it to the accessories shelf, or to add a store or your wardrobe, stand there and
---   use VISE menu > Extensions & Custom Menus > Gloves. Pinned spots are saved
---   in <scripts>\.data\purchasable_gloves.json.
+--   it to the accessories shelf, or to add any other store or your wardrobe,
+--   stand there and press End (keyboard) or hold LB and press d-pad up
+--   (controller): a setup list opens. The same list is also in VISE menu >
+--   Extensions & Custom Menus > Gloves when vise-menu is installed. Pinned
+--   spots are saved in <scripts>\.data\purchasable_gloves.json.
 --
 -- What you own and wear is kept in your story save (so loading an older save
 -- gives back what you had then). The game re-dresses the lead after a wardrobe
@@ -38,6 +40,9 @@ local SPOT_RADIUS = 2.5 -- metres from a pinned spot where its prompt is offered
 local CHECK_SECONDS = 3 -- how often to check that the gloves are still on
 local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
+local SETUP_KEY = "END" -- keyboard key that opens the setup list
+local SETUP_HOLD = "LB" -- controller: hold this ...
+local SETUP_PRESS = "DPAD_UP" -- ... and press this
 
 -- The words. The game shows list rows and prompts in capitals.
 local STORE_PROMPT = "BROWSE GLOVES"
@@ -580,7 +585,7 @@ end
 -- The menus -----------------------------------------------------------------------
 
 type Menu = {
-    where: string, -- "store" | "wardrobe"
+    where: string, -- "store" | "wardrobe" | "setup"
     tier: string?,
     level: string, -- "kinds" | "pairs"
     kinds: { string },
@@ -589,6 +594,7 @@ type Menu = {
     rows: { any }, -- what each row does: a kind, a Glove, "off" or "more"
 }
 local menu: Menu? = nil
+local pending: string? = nil -- a setup action (setup list or VISE menu), done on the next tick
 local lead: string? = nil -- "J" / "L" while the player is one of the leads
 
 local function pairs_for(m: Menu, kind: string): { Glove }
@@ -618,7 +624,11 @@ local function open_menu(m: Menu, highlight: number?)
         table.insert(rows, text)
         table.insert(m.rows, what)
     end
-    if m.level == "kinds" then
+    if m.where == "setup" then
+        for _, r in SETUP_ROWS do
+            add(r[2], r[1])
+        end
+    elseif m.level == "kinds" then
         if lead ~= nil and worn[lead :: string] ~= nil then
             add(TAKE_OFF, "off")
         end
@@ -688,7 +698,10 @@ end
 
 local function pick(m: Menu, row: number)
     local what = m.rows[row]
-    if what == "off" then
+    if m.where == "setup" then
+        pending = what
+        return
+    elseif what == "off" then
         wear(nil)
         return
     elseif what == "more" then
@@ -730,9 +743,17 @@ end
 
 -- VISE menu: pin spots ----------------------------------------------------------------
 
+local SETUP_ROWS = {
+    { "designer_here", "Designer Gloves Shelf Here" },
+    { "sports_here", "Sports Gloves Shelf Here" },
+    { "street_here", "Street Gloves Shelf Here" },
+    { "thrift_here", "Thrift Gloves Shelf Here" },
+    { "wardrobe_here", "Put Wardrobe Here" },
+    { "remove_here", "Remove Spot Here" },
+}
+
 local bridge = MenuBridge.new()
 local page = bridge:add_menu("purchasable_gloves", "Gloves", "Put the gloves prompt where you stand.")
-local pending: string? = nil -- an action from the VISE menu, done on the next tick
 
 for _, a in {
     { "store_here", "Put Gloves Shelf Here", "A store's tier comes from the store you're in." },
@@ -786,6 +807,7 @@ local function do_pending(ped: string)
     end
     table.insert(spots, spot)
     save_spots()
+    log(string.format("pinned %s %s at %.1f, %.1f, %.1f", spot.kind, tostring(spot.tier), x, y, z))
     notify(if spot.kind == "wardrobe" then "Wardrobe set." else "Gloves shelf set.")
 end
 
@@ -923,6 +945,12 @@ vise.on_tick(function(dt: number)
                 menu = nil
             end
             return
+        end
+
+        local setup_pressed = vise.input.just_pressed(SETUP_KEY)
+            or (vise.input.pad_is_down(SETUP_HOLD) and vise.input.pad_just_pressed(SETUP_PRESS))
+        if setup_pressed and menu == nil and not ListMenu.is_open() and job == nil then
+            open_menu({ where = "setup", level = "kinds", kinds = {}, page = 1, rows = {} })
         end
 
         keep_prompt(ped)
