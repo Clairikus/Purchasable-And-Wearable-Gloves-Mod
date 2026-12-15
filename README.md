@@ -13,7 +13,12 @@ A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy 
 - **Saving:** what you own and wear goes into your story save. If the game re-dresses Jason or
   Lucia (a wardrobe change, a mission, a cutscene), the mod puts the gloves back on; if the
   game keeps taking them off (the wardrobe screen is open), it tries again every 20 seconds.
-  The game's own saved outfits can't hold the gloves: they aren't in its clothing inventory.
+- **Gloves with each outfit:** the mod remembers which gloves go with each outfit (every piece
+  but the gloves). Put gloves on, or take them off, while wearing an outfit, and the next time
+  you pick that outfit in the game's wardrobe the same gloves come back with it. An outfit the
+  mod hasn't seen keeps the gloves you have on. Up to 60 outfits per lead, kept in the save
+  entry. The gloves still don't show in the game's own outfit list: that list only holds
+  clothes in the game's inventory, which VISE can't write to safely.
 
 VISE can't add rows to the game's own store or wardrobe menus, so the gloves get a menu of their
 own, built from the game's list menu, prompt and font.

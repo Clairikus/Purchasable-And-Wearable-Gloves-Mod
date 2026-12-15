@@ -373,11 +373,32 @@ local function money_text(n: number): string
     return "$" .. out
 end
 
+-- One spelling for a 64-bit hash however it comes back: upper-case hex, no 0x, no leading zeros.
+local function hash_key(v: any): string
+    local t: string
+    if type(v) == "number" then
+        t = string.format("%X", v)
+    else
+        t = string.upper(tostring(v))
+        if string.sub(t, 1, 2) == "0X" then
+            t = string.sub(t, 3)
+        end
+    end
+    t = string.gsub(t, "^0+", "")
+    return t
+end
+
 -- Owned and worn (kept in the story save) ----------------------------------------
 
 local SAVE_NAME = "Purchasable Gloves"
 local owned: { [string]: boolean } = {}
 local worn: { [string]: string } = {} -- "J" / "L" -> glove key
+-- Gloves kept with each outfit: lead -> outfit (a hash of every piece but the
+-- gloves) -> glove key, or "-" for none. Put an outfit on again in the game's
+-- wardrobe and its gloves come back with it.
+local looks: { [string]: { [string]: string } } = { J = {}, L = {} }
+local MAX_LOOKS = 60 -- outfits remembered for each lead
+local last_look: { [string]: string } = {} -- lead -> the outfit seen at the last check
 local save_gen = -1
 local use_story_save = true
 
@@ -387,11 +408,22 @@ local function encode(): string
         table.insert(keys, k)
     end
     table.sort(keys)
-    return "1|o=" .. table.concat(keys, ",") .. "|j=" .. (worn.J or "") .. "|l=" .. (worn.L or "")
+    local out = "1|o=" .. table.concat(keys, ",") .. "|j=" .. (worn.J or "") .. "|l=" .. (worn.L or "")
+    for _, who in { "J", "L" } do
+        local sigs = {}
+        for sig in pairs(looks[who]) do
+            table.insert(sigs, sig)
+        end
+        table.sort(sigs)
+        for _, sig in sigs do
+            out ..= "|" .. who .. ":" .. sig .. "=" .. looks[who][sig]
+        end
+    end
+    return out
 end
 
 local function decode(payload: string?)
-    owned, worn = {}, {}
+    owned, worn, looks = {}, {}, { J = {}, L = {} }
     if payload == nil then
         return
     end
@@ -405,6 +437,11 @@ local function decode(payload: string?)
             end
         elseif (tag == "j" or tag == "l") and rest ~= nil and by_key[rest] then
             worn[string.upper(tag)] = rest
+        else
+            local who, sig, key = string.match(part, "^([JL]):(%x+)=(.+)$")
+            if who ~= nil and sig ~= nil and key ~= nil and (key == "-" or by_key[key] ~= nil) then
+                looks[who][sig] = key
+            end
         end
     end
 end
@@ -528,25 +565,30 @@ local function is_glove(piece: string): boolean
     return glove_items[string.sub(piece, -8)] == true
 end
 
--- The glove key the player wears now (nil: none), or false when it can't be read.
-local function wearing(ped: string): string | boolean | nil
+-- The glove key the player wears now (nil: none), or false when it can't be
+-- read; and the outfit, as a hash of every piece but the gloves.
+local function wearing(ped: string): (string | boolean | nil, string?)
     local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
     if type(c) ~= "number" then
-        return false
+        return false, nil
     end
     local found: string? = nil
+    local rest: { string } = {}
     local ok = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
     for _, piece in pieces_of(c) do
         if is_glove(piece) then
-            found = string.sub(piece, 3)
-            break
+            found = found or string.sub(piece, 3)
+        else
+            table.insert(rest, piece)
         end
     end
     call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
-    if ok ~= true then
-        return false
+    if ok ~= true or #rest == 0 then
+        return false, nil
     end
-    return found
+    table.sort(rest)
+    local sig = string.sub(hash_key(vise.mm3_64(table.concat(rest, ","))), -8)
+    return found, sig
 end
 
 -- Builds the new look and starts loading it. False when it could not.
@@ -762,7 +804,12 @@ local function wear(g: Glove?)
     if lead == nil then
         return
     end
-    worn[lead :: string] = if g then g.key else nil
+    local who = lead :: string
+    worn[who] = if g then g.key else nil
+    local sig = last_look[who]
+    if sig ~= nil then
+        looks[who][sig] = if g then g.key :: string else "-"
+    end
     misses = 0
     save()
     start_job(g)
@@ -949,20 +996,6 @@ end
 -- The store's cashier: clothing stores are staffed by shopkeeper models of
 -- their own, standing behind the till. The prompt goes on the counter in front
 -- of them.
--- One spelling for a 64-bit hash however it comes back: upper-case hex, no 0x, no leading zeros.
-local function hash_key(v: any): string
-    local t: string
-    if type(v) == "number" then
-        t = string.format("%X", v)
-    else
-        t = string.upper(tostring(v))
-        if string.sub(t, 1, 2) == "0X" then
-            t = string.sub(t, 3)
-        end
-    end
-    t = string.gsub(t, "^0+", "")
-    return t
-end
 local KEEPER_MODELS: { [string]: boolean } = {}
 for _, name in {
     "shopkeeperclothinghigh_00", "shopkeeperclothingmid_00", "shopkeeperclothingstorefashion_00",
@@ -1267,9 +1300,39 @@ vise.on_tick(function(dt: number)
         if call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true then
             return
         end
-        local now = wearing(ped)
-        if now == false then
+        local now, sig = wearing(ped)
+        if now == false or sig == nil then
             return
+        end
+        -- the outfit changed (the game's wardrobe): its own gloves, if it has some
+        local who = lead :: string
+        if sig ~= last_look[who] then
+            last_look[who] = sig
+            local kept = looks[who][sig]
+            if kept == nil then
+                -- an outfit not seen before keeps the gloves you have on
+                local n = 0
+                for _ in pairs(looks[who]) do
+                    n += 1
+                end
+                if n < MAX_LOOKS then
+                    looks[who][sig] = want or "-"
+                    save()
+                end
+            else
+                local new = if kept == "-" then nil else kept
+                if new ~= want and (new == nil or fits_lead(by_key[new])) then
+                    worn[who] = new
+                    want = new
+                    misses = 0
+                    save()
+                    log("outfit changed: gloves " .. tostring(new and by_key[new].name or "off"))
+                    if new == nil and now ~= nil and owned[now :: string] then
+                        start_job(nil) -- the gloves came along from the last outfit: off
+                        return
+                    end
+                end
+            end
         end
         if want == nil or now == want then
             misses = 0
