@@ -6,7 +6,8 @@ A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy 
 ## How it works
 
 - **In a store:** the game's own **Y** prompt shows **BROWSE GLOVES**. It opens the game's list
-  menu: pick a kind, then a pair. Each lead is only offered the pairs cut for their hands
+  menu: pick a kind, then a pair. The highlighted pair goes on your character so you can see
+  it before you buy, and your own gloves come back if you leave without buying. Each lead is only offered the pairs cut for their hands
   (gloves made for the other body leave the hands invisible). Buying a pair takes the price from your wallet and puts the
   gloves on. Pairs you own say *Owned*, and the pair you have on says *Wearing*.
 - **At your wardrobe:** **CHANGE GLOVES** lists the gloves you own, plus **Take Off Gloves**.
@@ -43,8 +44,9 @@ The mod knows all 63 of those stores by the middle of the building, worked out f
 against 10 known positions (within about 10 m). Once you are inside (the game puts you in an
 interior), the mod looks round you for the store's staff (the game's clothing shopkeeper models)
 and puts the prompt on the counter in front of the cashiers: the staff member with most
-colleagues near them, between them and the nearest one. Until it finds them, or in a store
-whose staff it doesn't know, the prompt is where you walked in.
+colleagues near them, between them and the nearest one. A store with none of those models uses
+any other service staff it finds (not security). Until it finds someone, the prompt is where
+you walked in.
 
 To pin it somewhere else instead, such as next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
 and press **d-pad up** (controller). Pick **Gloves Next To Hats** from the list that opens. The
@@ -68,8 +70,8 @@ Copy `scripts\purchasable_gloves.luau` into your runner's `scripts` folder (the 
 - **Fit:** each pair is worn by either men or women in the game's data, never both, and the mod
   offers Jason the men's and Lucia the women's (the *Fits* column in the list). 5 colours are only
   worn by story characters, so they are offered to both.
-- **Counter:** checked in Mid, Ocean Beach. Stores staffed by other models keep the prompt at
-  the door.
+- **Counter:** checked in Mid, Ocean Beach only. `vise.log` says `cashier found in <store>` for
+  each store, with `not shopkeeper models` when it fell back to other staff.
 - **Names:** the game's data has no names for gloves, so they are named by kind and number
   (*Work Gloves 3B*).
 - **Store positions:** the 63 store positions are approximate.

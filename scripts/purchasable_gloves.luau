@@ -724,6 +724,20 @@ local function pairs_for(m: Menu, kind: string): { Glove }
     return out
 end
 
+-- Try-on: the row the list has highlighted, followed from the same d-pad
+-- presses the list module reads (it has no way to say which row is lit).
+local MENU_UP = vise.joaat("INPUT_GAME_MENU_UP")
+local MENU_DOWN = vise.joaat("INPUT_GAME_MENU_DOWN")
+local TRY_ON_DELAY = 0.35 -- seconds on a row before the pair goes on
+local hovered = 1
+local held: { [number]: boolean } = {}
+local trying: Glove? = nil -- the pair on show while browsing (not bought)
+local try_wait = 0
+
+local function button_down(b: number): boolean
+    return call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, b) == true
+end
+
 local function open_menu(m: Menu, highlight: number?)
     local rows: { ListMenu.Row } = {}
     m.rows = {}
@@ -764,13 +778,18 @@ local function open_menu(m: Menu, highlight: number?)
         menu = nil
         return
     end
-    local ok, why = ListMenu.open(rows, { highlight = math.min(highlight or 1, #rows) })
+    local first_row = math.min(highlight or 1, #rows)
+    local ok, why = ListMenu.open(rows, { highlight = first_row })
     if not ok then
         log("no list: " .. tostring(why))
         menu = nil
         return
     end
     menu = m
+    hovered = first_row
+    for _, b in { MENU_UP, MENU_DOWN } do
+        held[b] = button_down(b) -- a button already down is no press until let go
+    end
 end
 
 local function open_place(where: string, tier: string?)
@@ -805,6 +824,7 @@ local function wear(g: Glove?)
         return
     end
     local who = lead :: string
+    trying = nil -- bought or chosen: no longer just on show
     worn[who] = if g then g.key else nil
     local sig = last_look[who]
     if sig ~= nil then
@@ -996,6 +1016,156 @@ end
 -- The store's cashier: clothing stores are staffed by shopkeeper models of
 -- their own, standing behind the till. The prompt goes on the counter in front
 -- of them.
+-- Every other service ped (tools/make_staff_list.py): a store whose cashiers
+-- aren't shopkeeper models gets its prompt in front of whichever staff are there.
+-- STAFF BEGIN
+local STAFF_NAMES = [[
+s_f_x_aa_airlineattendant_00 s_f_x_aa_alderneyjoes_00 s_f_x_aa_ammunationcity_00
+s_f_x_aa_ammunationphils_00 s_f_x_aa_ammunationrural_00 s_f_x_aa_artmuseumstaff_00
+s_f_x_aa_attractionstaffzookeeper_00 s_f_x_aa_banktellerhigh_00 s_f_x_aa_banktellerlow_00
+s_f_x_aa_banktellermid_00 s_f_x_aa_barhipsterstaff_00 s_f_x_aa_baristacuban_00
+s_f_x_aa_baristafranchise_00 s_f_x_aa_baristahipstaff_00 s_f_x_aa_barstaffcasual_00
+s_f_x_aa_barstaffevents_00 s_f_x_aa_barstaffformal_00 s_f_x_aa_barstaffmid_00
+s_f_x_aa_barstaffthevault_00 s_f_x_aa_bartenderdive_00 s_f_x_aa_bartendergeneralsexy_00
+s_f_x_aa_burgershotstaff_00 s_f_x_aa_carrentalstaff_00 s_f_x_aa_chaceysstaff_00 s_f_x_aa_cleaner_00
+s_f_x_aa_clothingshoplow_00 s_f_x_aa_clubdj_00 s_f_x_aa_concessionstaff_00
+s_f_x_aa_countryclubstaff_00 s_f_x_aa_countryclubstaffbar_00 s_f_x_aa_countryclubstaffrestaurant_00
+s_f_x_aa_delicafe_00 s_f_x_aa_delistaffethnic_00 s_f_x_aa_delistaffhealthy_00
+s_f_x_aa_djbeach_mixed_mixed_mid_00 s_f_x_aa_djhiphop_mixed_mixed_mid_00
+s_f_x_aa_djtechno_nightlife_mixed_mid_00 s_f_x_aa_dockworker_00 s_f_x_aa_driverbus_00
+s_f_x_aa_emt_00 s_f_x_aa_equestrianstaff_00 s_f_x_aa_factoryworker_00 s_f_x_aa_farmworkermigrant_00
+s_f_x_aa_fastfoodmarbles_00 s_f_x_aa_fleecabankteller_00 s_f_x_aa_foodtruckstaff_00
+s_f_x_aa_frankswaffles_00 s_f_x_aa_funeralhomestaff_00 s_f_x_aa_gasstation_uniform_mixed_mid_00
+s_f_x_aa_genmech_00 s_f_x_aa_gymstaffcasual_00 s_f_x_aa_gymstaffhigh_00
+s_f_x_aa_hankswafflesstaff_00 s_f_x_aa_homeslice_00 s_f_x_aa_hotelstaffcasual_00
+s_f_x_aa_hotelstafffrontdeskhigh_00 s_f_x_aa_hotelstafffrontdeskhip_00
+s_f_x_aa_hotelstafffrontdesklow_00 s_f_x_aa_hotelstafffrontdeskmid_00 s_f_x_aa_hotelstaffmid_00
+s_f_x_aa_industrialcleaner_00 s_f_x_aa_jewelrystorelow_00 s_f_x_aa_kitchenstaffcasual_00
+s_f_x_aa_kitchenstaffformal_00 s_f_x_aa_mansionstaffhousekeeper_00
+s_f_x_aa_marinaattendantformal_00 s_f_x_aa_marinastaff_00 s_f_x_aa_medicalstaff_00
+s_f_x_aa_migrantworker_casual_mixed_low_00 s_f_x_aa_milkking_00 s_f_x_aa_oceanariumstaffgeneral_00
+s_f_x_aa_oceanariumstaffwetsuit_00 s_f_x_aa_officeworkercasual_00 s_f_x_aa_officeworkermid_00
+s_f_x_aa_parkingattendant_00 s_f_x_aa_pawnshopstafflow_00 s_f_x_aa_pawnshopstaffmid_00
+s_f_x_aa_peeweesstaff_00 s_f_x_aa_pollodiablostaff_00 s_f_x_aa_postalworker_00
+s_f_x_aa_restaurantstaffbeachclub_00 s_f_x_aa_restaurantstaffcasual_00
+s_f_x_aa_restaurantstafffancymid_00 s_f_x_aa_restaurantstaffhostcasual_00
+s_f_x_aa_restaurantstaffhostformal_00 s_f_x_aa_restaurantstafficecream_00
+s_f_x_aa_restaurantstaffruraldinner_00 s_f_x_aa_sanitationworker_00 s_f_x_aa_scooterbros_00
+s_f_x_aa_shopelectronicshigh_00 s_f_x_aa_shopkeeperartisanal_00 s_f_x_aa_shopkeeperbodega_00
+s_f_x_aa_shopkeepercarsales_00 s_f_x_aa_shopkeepercarsales_high_00
+s_f_x_aa_shopkeeperclothinghigh_00 s_f_x_aa_shopkeeperclothingmid_00
+s_f_x_aa_shopkeeperclothingstorefashion_00 s_f_x_aa_shopkeeperconveniencestorefranchise_00
+s_f_x_aa_shopkeeperconveniencestoremarket_00 s_f_x_aa_shopkeepereris_00
+s_f_x_aa_shopkeeperfleamarket_00 s_f_x_aa_shopkeeperjewelryhigh_00 s_f_x_aa_shopkeeperjewelrymid_00
+s_f_x_aa_shopkeepershoestafflow_00 s_f_x_aa_shopkeepershoestaffmall_00
+s_f_x_aa_shopkeeperthrifthip_00 s_f_x_aa_shopliquor_00 s_f_x_aa_shopliquorlow_00
+s_f_x_aa_spastaff_00 s_f_x_aa_speedwaystaff_00 s_f_x_aa_tacobomb_00 s_f_x_aa_tollboothattendant_00
+s_f_x_aa_warehouseworker_00 s_f_x_aa_winerystaff_00 s_f_x_aa_winerystaffcasual_00
+s_f_x_aa_yachtcaptainmid_00 s_f_x_aa_yachtcrewmid_00 s_f_x_ab_tattooparlour_casual_mixed_low_00
+s_f_x_ab_tattoopatron_00 s_f_x_ct_crosstowncutz_00 s_f_x_ct_tattooparlour_casual_mixed_low_00
+s_f_x_ct_tattoopatron_00 s_f_x_di_daltonislandhousekeeper_00 s_f_x_dl_restaurantstaffbeachclub_00
+s_f_x_dt_tattooparlour_casual_mixed_low_00 s_f_x_dt_tattoopatron_00 s_f_x_ha_kurtsbarber_00
+s_f_x_ha_sarasunisexsalon_00 s_f_x_ha_tattooparlour_casual_mixed_low_00 s_f_x_ha_tattoopatron_00
+s_f_x_kc_firefighteruniform_00 s_f_x_kl_barnaclebeauties_00 s_f_x_kl_bartenderdive_00
+s_f_x_kl_tattooparlour_casual_mixed_low_00 s_f_x_kl_tattoopatron_00 s_f_x_kl_waitstaff_00
+s_f_x_lc_firefighteruniform_00 s_f_x_lc_tattoopatron_00 s_f_x_lx_firefighteruniform_00
+s_f_x_mc_firefighteruniform_00 s_f_x_ob_gabrielwexler_00 s_f_x_ob_tattooparlour_casual_mixed_low_00
+s_f_x_ob_tattoopatron_00 s_f_x_pg_firefighterstation_00 s_f_x_pg_pearlhousesalon_00
+s_f_x_pg_stripclubbarstaff_00 s_f_x_pg_stripclubdancers_00
+s_f_x_pg_tattooparlour_casual_mixed_low_00 s_f_x_pg_tattoopatron_00 s_f_x_rr_salonbelle_00
+s_f_x_rr_tattoopatron_00 s_f_x_sy_clipfade_00 s_f_x_sy_tattooparlour_casual_mixed_low_00
+s_f_x_vd_firefighteruniform_00 s_f_x_wb_oomph_00 s_f_x_yh_gymstaffhigh_00
+s_f_x_yh_yhotelstaffconcierge_00 s_f_x_yh_yhotelstafffrontdesk_00
+s_f_x_yh_yhotelstaffhousekeeper_00 s_f_x_yh_yhotelstaffrestauranthost_00
+s_f_y_aa_attractionsstaff_00 s_f_y_aa_bartendernine1nine_00 s_f_y_aa_bikinicarwash_00
+s_f_y_aa_dancernine1nine_00 s_f_y_aa_dancernine1ninecuban_00 s_f_y_aa_waitingstaffformal_00
+s_f_y_ap_flightschool_00 s_f_y_di_waitingstaffformal_00 s_f_y_ff_starlet_00 s_m_m_barstaff_low_00
+s_m_m_driver_truck_00 s_m_m_yacht_staff_00 s_m_x_aa_airboatdriver_00 s_m_x_aa_airfieldoperator_00
+s_m_x_aa_airlineattendant_00 s_m_x_aa_airplanepilot_00 s_m_x_aa_alderneyjoes_00
+s_m_x_aa_ammunationcity_00 s_m_x_aa_ammunationrural_00 s_m_x_aa_armoredtruckdriver_00
+s_m_x_aa_artmuseumstaff_00 s_m_x_aa_attractionstaffmaintenance_00
+s_m_x_aa_attractionstaffzookeeper_00 s_m_x_aa_banktellerhigh_00 s_m_x_aa_banktellerlow_00
+s_m_x_aa_banktellermid_00 s_m_x_aa_barhipsterstaff_00 s_m_x_aa_baristafranchise_00
+s_m_x_aa_baristahipstaff_00 s_m_x_aa_barstaff_00 s_m_x_aa_barstaffcasual_00
+s_m_x_aa_barstaffevents_00 s_m_x_aa_barstaffformal_00 s_m_x_aa_barstaffmid_00
+s_m_x_aa_bartenderdive_00 s_m_x_aa_bridgeoperator_00 s_m_x_aa_burgershotstaff_00
+s_m_x_aa_carrentalstaff_00 s_m_x_aa_carwashstaff_00 s_m_x_aa_cattlerancher_00
+s_m_x_aa_cellericatenders_00 s_m_x_aa_cemeterycaretaker_00 s_m_x_aa_chaceysstaff_00
+s_m_x_aa_clothingshoplow_00 s_m_x_aa_clubdj_00 s_m_x_aa_concessionstaff_00
+s_m_x_aa_construction_uniform_mixed_mid_00 s_m_x_aa_constructionsupervisor_00
+s_m_x_aa_constructionworker_00 s_m_x_aa_contractor_00 s_m_x_aa_countryclubstaff_00
+s_m_x_aa_countryclubstaffbar_00 s_m_x_aa_countryclubstaffmaintenance_00
+s_m_x_aa_countryclubstaffrestaurant_00 s_m_x_aa_delicafe_00 s_m_x_aa_delistaffethnic_00
+s_m_x_aa_delistaffhealthy_00 s_m_x_aa_deliverydrivercorporate_00 s_m_x_aa_deliverydriverfood_00
+s_m_x_aa_deliverydriverindependent_00 s_m_x_aa_djbeach_mixed_mixed_mid_00
+s_m_x_aa_djhiphop_mixed_mixed_mid_00 s_m_x_aa_djtechno_nightlife_mixed_mid_00
+s_m_x_aa_dockworker_00 s_m_x_aa_driverbus_00 s_m_x_aa_drivercoachbus_00 s_m_x_aa_driverferry_00
+s_m_x_aa_driverprivate_00 s_m_x_aa_drivertrain_00 s_m_x_aa_emt_00 s_m_x_aa_equestrianstaff_00
+s_m_x_aa_factoryworker_00 s_m_x_aa_factoryworkerskilled_00 s_m_x_aa_farmworkerdairy_00
+s_m_x_aa_farmworkermigrant_00 s_m_x_aa_farmworkerrural_00 s_m_x_aa_fastfoodmarbles_00
+s_m_x_aa_fleecabankteller_00 s_m_x_aa_foodtruckstaff_00 s_m_x_aa_frankswaffles_00
+s_m_x_aa_funeralhomestaff_00 s_m_x_aa_gasstation_00 s_m_x_aa_gasstation_uniform_mixed_mid_00
+s_m_x_aa_genmech_00 s_m_x_aa_genmechanic_00 s_m_x_aa_golfercaddy_00 s_m_x_aa_gymstaffcasual_00
+s_m_x_aa_gymstaffhigh_00 s_m_x_aa_hankswafflesstaff_00 s_m_x_aa_helipadoperator_00
+s_m_x_aa_homeslice_00 s_m_x_aa_hotelstaffbellhigh_00 s_m_x_aa_hotelstaffbellhip_00
+s_m_x_aa_hotelstaffbelllow_00 s_m_x_aa_hotelstaffcasual_00 s_m_x_aa_hotelstafffrontdeskhigh_00
+s_m_x_aa_hotelstafffrontdeskhip_00 s_m_x_aa_hotelstafffrontdesklow_00
+s_m_x_aa_hotelstafffrontdeskmid_00 s_m_x_aa_hotelstaffmid_00 s_m_x_aa_hotelstaffvalet_00
+s_m_x_aa_industrialcleaner_00 s_m_x_aa_jewelrystorelow_00 s_m_x_aa_junkyardstaffrural_00
+s_m_x_aa_kitchenstaffcasual_00 s_m_x_aa_kitchenstaffformal_00 s_m_x_aa_labresearcher_00
+s_m_x_aa_landscaper_00 s_m_x_aa_landscaperlow_00 s_m_x_aa_loggingworker_00 s_m_x_aa_ltf_00
+s_m_x_aa_marinaattendantformal_00 s_m_x_aa_marinastaff_00 s_m_x_aa_medicalstaff_00
+s_m_x_aa_migrantworker_casual_mixed_low_00 s_m_x_aa_municipalworker_00
+s_m_x_aa_municipalworkerservice_00 s_m_x_aa_navycasual_00 s_m_x_aa_navycombat_00
+s_m_x_aa_navypilot_00 s_m_x_aa_oceanariumstaffgeneral_00 s_m_x_aa_oceanariumstaffwetsuit_00
+s_m_x_aa_officeworkercasual_00 s_m_x_aa_officeworkermid_00 s_m_x_aa_operatorferry_00
+s_m_x_aa_parkingattendant_00 s_m_x_aa_pawnshopstafflow_00 s_m_x_aa_pawnshopstaffmid_00
+s_m_x_aa_peeweesstaff_00 s_m_x_aa_photographer_00 s_m_x_aa_pollodiablostaff_00
+s_m_x_aa_postalworker_00 s_m_x_aa_restaurantstaffbeachclub_00 s_m_x_aa_restaurantstaffcasual_00
+s_m_x_aa_restaurantstafffancymid_00 s_m_x_aa_restaurantstaffhostcasual_00
+s_m_x_aa_sanitationworker_00 s_m_x_aa_scooterbros_00 s_m_x_aa_scrapyardstaff_00
+s_m_x_aa_shootinglodgestaff_00 s_m_x_aa_shootingrangeworker_00 s_m_x_aa_shopelectronicshigh_00
+s_m_x_aa_shopelectronicslow_00 s_m_x_aa_shopkeeperartisanal_00 s_m_x_aa_shopkeeperbodega_00
+s_m_x_aa_shopkeepercarsales_00 s_m_x_aa_shopkeepercarsaleshigh_00 s_m_x_aa_shopkeepercarsaleslow_00
+s_m_x_aa_shopkeeperclothinghigh_00 s_m_x_aa_shopkeeperclothingmid_00
+s_m_x_aa_shopkeeperclothingstorefashion_00 s_m_x_aa_shopkeeperconveniencestorefranchise_00
+s_m_x_aa_shopkeeperconveniencestoremarket_00 s_m_x_aa_shopkeepereris_00
+s_m_x_aa_shopkeeperfleamarket_00 s_m_x_aa_shopkeeperjewelryhigh_00
+s_m_x_aa_shopkeeperseafoodvendor_00 s_m_x_aa_shopkeepershoestafflow_00
+s_m_x_aa_shopkeepershoestaffmall_00 s_m_x_aa_shopkeeperthrifthip_00 s_m_x_aa_shopliquor_00
+s_m_x_aa_shopliquorlow_00 s_m_x_aa_speedwaystaff_00 s_m_x_aa_speedwaystaffhighvis_00
+s_m_x_aa_tacobomb_00 s_m_x_aa_taxidriver_00 s_m_x_aa_towtruckdriver_00 s_m_x_aa_utilitiesworker_00
+s_m_x_aa_valet_00 s_m_x_aa_waitingstaffformal_00 s_m_x_aa_warehouseworker_00
+s_m_x_aa_yachtcaptainmid_00 s_m_x_aa_yachtcrewmid_00 s_m_x_ab_tattooparlour_casual_mixed_low_00
+s_m_x_ab_tattoopatron_00 s_m_x_bv_tacticallight_00 s_m_x_ca_tacticalheavy_00
+s_m_x_ca_tacticallight_00 s_m_x_ct_crosstowncutz_00 s_m_x_ct_tattooparlour_casual_mixed_low_00
+s_m_x_ct_tattoopatron_00 s_m_x_di_waitingstaffformal_00 s_m_x_dt_tattooparlour_casual_mixed_low_00
+s_m_x_dt_tattoopatron_00 s_m_x_ha_kurtsbarber_00 s_m_x_ha_sarasunisexsalon_00
+s_m_x_ha_tattooparlour_casual_mixed_low_00 s_m_x_ha_tattoopatron_00 s_m_x_kc_firefighteruniform_00
+s_m_x_kc_tacticalheavy_00 s_m_x_kc_tacticallight_00 s_m_x_kl_barnaclebeauties_00
+s_m_x_kl_bartenderdive_00 s_m_x_kl_musicianrock_00 s_m_x_kl_navydressuniform_00
+s_m_x_kl_tattooparlour_casual_mixed_low_00 s_m_x_kl_tattoopatron_00 s_m_x_lc_firefighteruniform_00
+s_m_x_lc_salonparez_00 s_m_x_lc_salonperez_00 s_m_x_lc_tacticalheavy_00 s_m_x_lc_tacticallight_00
+s_m_x_lc_tattoopatron_00 s_m_x_li_tattooparlour_casual_mixed_low_00
+s_m_x_lp_tattooparlour_casual_mixed_low_00 s_m_x_lx_firefighteruniform_00 s_m_x_lx_tacticalheavy_00
+s_m_x_mc_firefighteruniform_00 s_m_x_mc_tacticalheavy_00 s_m_x_mc_tacticallight_00
+s_m_x_ob_gabrielwexler_00 s_m_x_ob_tattooparlour_casual_mixed_low_00 s_m_x_ob_tattoopatron_00
+s_m_x_pg_firefighterstation_00 s_m_x_pg_stripclubdelights_00 s_m_x_pg_tacticallight_00
+s_m_x_pg_tattooparlour_casual_mixed_low_00 s_m_x_pg_tattoopatron_00 s_m_x_rr_salonbelle_00
+s_m_x_rr_tattooparlour_casual_mixed_low_00 s_m_x_rr_tattoopatron_00 s_m_x_sy_clipfade_00
+s_m_x_sy_tattooparlour_casual_mixed_low_00 s_m_x_vb_tacticallight_00 s_m_x_vc_tacticallight_00
+s_m_x_vd_firefighteruniform_00 s_m_x_vd_tacticalheavy_00 s_m_x_vd_tacticallight_00
+s_m_x_wb_oomph_00 s_m_x_yh_gymstaffhigh_00 s_m_x_yh_yhotelstaffbell_00
+s_m_x_yh_yhotelstaffconcierge_00 s_m_x_yh_yhotelstafffrontdesk_00
+s_m_x_yh_yhotelstaffhousekeeper_00 s_m_x_yh_yhotelstaffrestauranthost_00
+s_m_x_yh_yhotelstaffvalet_00 s_m_x_yh_yhotelstaffvaletsupervisor_00 s_m_y_aa_attractionsstaff_00
+s_m_y_ap_flightschool_00
+]]
+-- STAFF END
+local STAFF_MODELS: { [string]: boolean } = {}
+for name in string.gmatch(STAFF_NAMES, "%S+") do
+    STAFF_MODELS[hash_key(vise.mm3_64(name))] = true
+end
 local KEEPER_MODELS: { [string]: boolean } = {}
 for _, name in {
     "shopkeeperclothinghigh_00", "shopkeeperclothingmid_00", "shopkeeperclothingstorefashion_00",
@@ -1011,7 +1181,7 @@ local PAIR_DISTANCE = 4 -- staff this close together are taken to be at the till
 local SCAN_STEP = 4 -- metres between the points searched for staff
 local SCAN_SPAN = 4 -- points each way from the player (a 9 x 9 grid, 32 m across), searched over and over
 
-type Keeper = { x: number, y: number, z: number, fx: number, fy: number, order: number }
+type Keeper = { x: number, y: number, z: number, fx: number, fy: number, order: number, shopkeeper: boolean }
 type Search = { keepers: { [string]: Keeper }, count: number, probes: number, said_none: boolean }
 
 local searches: { [string]: Search } = {} -- store name -> its staff search
@@ -1021,11 +1191,22 @@ local said_scan_error = false
 -- The counter: the staff member with most colleagues near them (the tills
 -- usually have two), in front of the middle of them and their nearest colleague.
 local function choose_counter(store_name: string, search: Search)
+    -- shopkeepers when there are any, else the other staff
+    local any_shopkeeper = false
+    for _, k in search.keepers do
+        any_shopkeeper = any_shopkeeper or k.shopkeeper
+    end
+    local pool: { [string]: Keeper } = {}
+    for h, k in search.keepers do
+        if k.shopkeeper == any_shopkeeper then
+            pool[h] = k
+        end
+    end
     local best: Keeper? = nil
     local best_n = -1
-    for _, k in search.keepers do
+    for _, k in pool do
         local n = 0
-        for _, o in search.keepers do
+        for _, o in pool do
             if o ~= k and math.sqrt((o.x - k.x) ^ 2 + (o.y - k.y) ^ 2) <= PAIR_DISTANCE then
                 n += 1
             end
@@ -1040,7 +1221,7 @@ local function choose_counter(store_name: string, search: Search)
     local b = best :: Keeper
     local mate: Keeper? = nil
     local mate_d = PAIR_DISTANCE
-    for _, o in search.keepers do
+    for _, o in pool do
         local d = math.sqrt((o.x - b.x) ^ 2 + (o.y - b.y) ^ 2)
         if o ~= b and d <= mate_d then
             mate, mate_d = o, d
@@ -1062,8 +1243,8 @@ local function choose_counter(store_name: string, search: Search)
     if old ~= nil and math.abs(old.x - new.x) < 0.5 and math.abs(old.y - new.y) < 0.5 then
         return
     end
-    log(string.format("cashier found in %s at %.1f, %.1f (%d staff seen, %d at the till)", store_name,
-        b.x, b.y, search.count, best_n + 1))
+    log(string.format("cashier found in %s at %.1f, %.1f (%d staff seen, %d at the till%s)", store_name,
+        b.x, b.y, search.count, best_n + 1, if any_shopkeeper then "" else ", not shopkeeper models"))
 end
 
 -- A few searches a tick round the player while they are in the store; the
@@ -1093,12 +1274,13 @@ local function look_for_counter(store_name: string, ped: string, px: number, py:
             local h = buffer.readstring(out, 0, 16)
             if h ~= ped and search.keepers[h] == nil and vise.native.handle_valid(h) then
                 local m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-                if m ~= nil and KEEPER_MODELS[hash_key(m)] then
+                local is_keeper = m ~= nil and KEEPER_MODELS[hash_key(m)] == true
+                if m ~= nil and (is_keeper or STAFF_MODELS[hash_key(m)]) then
                     local kx, ky, kz = position(h)
                     local okf, fx, fy = pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
                     if kx ~= nil and ky ~= nil and kz ~= nil and okf and type(fx) == "number" and type(fy) == "number" then
                         search.count += 1
-                        search.keepers[h] = { x = kx, y = ky, z = kz, fx = fx, fy = fy, order = search.count }
+                        search.keepers[h] = { x = kx, y = ky, z = kz, fx = fx, fy = fy, order = search.count, shopkeeper = is_keeper }
                         choose_counter(store_name, search)
                     end
                 end
@@ -1260,6 +1442,38 @@ vise.on_tick(function(dt: number)
             end
         end
 
+        -- try-on: the highlighted pair goes on the lead while browsing a store
+        local browsing = menu
+        if browsing ~= nil and browsing.where == "store" and browsing.level == "pairs" and ListMenu.is_open() then
+            local count = #browsing.rows
+            for _, b in { MENU_UP, MENU_DOWN } do
+                local down = button_down(b)
+                if down and not held[b] and count > 0 then
+                    hovered = if b == MENU_UP then (hovered - 2) % count + 1 else hovered % count + 1
+                    try_wait = TRY_ON_DELAY
+                end
+                held[b] = down
+            end
+            local what = browsing.rows[hovered]
+            local want_on: Glove? = if type(what) == "table" then what :: Glove else nil
+            local current = if lead ~= nil then worn[lead :: string] else nil
+            if want_on ~= nil and (want_on :: Glove).key == current then
+                want_on = nil -- the pair you have on: nothing to try
+            end
+            if want_on ~= trying then
+                try_wait -= dt
+                if try_wait <= 0 then
+                    trying = want_on
+                    start_job(if want_on ~= nil then want_on else (if current then by_key[current] else nil))
+                end
+            end
+        elseif trying ~= nil and queued == nil then
+            -- left the pairs without buying: back to your own gloves
+            trying = nil
+            local current = if lead ~= nil then worn[lead :: string] else nil
+            start_job(if current then by_key[current] else nil)
+        end
+
         if lead == nil then
             drop_prompt()
             if menu ~= nil then
@@ -1284,6 +1498,9 @@ vise.on_tick(function(dt: number)
         if job ~= nil then
             step_job(dt, ped)
             return
+        end
+        if trying ~= nil then
+            return -- a pair on show: leave the lead as they are
         end
         check_in -= dt
         if check_in > 0 then
