@@ -832,7 +832,7 @@ bridge:sync(true)
 -- Looks for the object the game's own prompt is on (the hats display), and logs
 -- it: the next step is to find that display in every store by itself.
 local function probe_prompt_target(ped: string)
-    local tries: { { string, string, any } } = {
+    local tries: { { any } } = {
         { "PLAYER::_GET_PROMPT_TARGET_ENTITY", "i32->h", 0 },
         { "PLAYER::_GET_LOCAL_PLAYER_TARGET_OF_ITEM_INTERACTION", "i32->h", 0 },
         { "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", "i32->h", 0 },
@@ -941,7 +941,25 @@ local function find_place(ped: string): Place?
     return { where = "store", tier = store.tier, id = store.name, x = x, y = y, z = z }
 end
 
+-- Logs the nearest store when it changes, to check the store positions.
+local near_said = ""
+local function say_nearest(ped: string)
+    local x, y = position(ped)
+    if x == nil or y == nil then
+        return
+    end
+    local s, d = nearest_store(x, y, 80)
+    local said = if s then s.name else ""
+    if said ~= near_said then
+        near_said = said
+        if s then
+            log(string.format("near %s (%.0f m from its middle; player at %.1f, %.1f)", s.name, d, x, y))
+        end
+    end
+end
+
 local function keep_prompt(ped: string)
+    say_nearest(ped)
     local on_foot = call("PED::IS_PED_ON_FOOT", "h->b", ped) == true
     local here = if on_foot and menu == nil and not ListMenu.is_open() then find_place(ped) else nil
     if here == nil then
@@ -960,6 +978,7 @@ local function keep_prompt(ped: string)
         return
     end
     prompt_id, place = id, here
+    log(string.format("prompt %s at %s (%s)", if here.where == "store" then STORE_PROMPT else WARDROBE_PROMPT, here.id, tostring(here.tier)))
 end
 
 -- Main ---------------------------------------------------------------------------------
