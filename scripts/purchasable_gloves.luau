@@ -1521,6 +1521,8 @@ vise.on_tick(function(dt: number)
         -- the outfit changed (the game's wardrobe): its own gloves, if it has some
         local who = lead :: string
         if sig ~= last_look[who] then
+            log(string.format("outfit %s -> %s (gloves on: %s; kept for it: %s)", tostring(last_look[who]), sig,
+                tostring(now), tostring(looks[who][sig])))
             last_look[who] = sig
             local kept = looks[who][sig]
             if kept == nil then
@@ -1560,7 +1562,7 @@ vise.on_tick(function(dt: number)
             -- Wait a while, then try again, so they come back after the wardrobe.
             misses += 1
             rest = RETRY_SECONDS
-            log(tostring(by_key[want].name) .. " did not stay on; trying again later")
+            log(string.format("%s did not stay on (on now: %s); trying again later", tostring(by_key[want].name), tostring(now)))
         else
             rest -= CHECK_SECONDS
             if rest <= 0 then
