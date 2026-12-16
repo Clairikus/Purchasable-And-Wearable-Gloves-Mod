@@ -44,7 +44,10 @@ local HATS_AHEAD = 0.7 -- Gloves Next To Hats: metres in front of the player ...
 local HATS_UP = -0.1 -- ... and up from the player's middle (about table height)
 local HOLD_KEY = "K" -- hold on the keyboard to take gloves off / put them back on
 local HOLD_PAD = "DPAD_LEFT" -- the same on a controller
-local HOLD_SECONDS = 1.0 -- how long to hold
+local HOLD_SECONDS = 1.0 -- how long the ring takes to fill
+local HOLD_DELAY = 0.3 -- seconds held before the prompt shows (a tap does nothing)
+local WHEEL_KEY = "TAB" -- the weapon wheel: no gloves swap while it is open
+local WHEEL_PAD = "LB"
 local RING_COLOR = { 0xFC, 0x94, 0xAF, 1 } -- #FC94AF, as in Sleep In Car
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
@@ -545,6 +548,7 @@ type Job = {
     step: string, -- "request" | "streaming" | "loading"
     request: string?, coll: number?, look: string?,
     waited: number, fit_failed: boolean,
+    base: { [string]: boolean }?, -- the other pieces put on with the gloves
 }
 local job: Job? = nil
 local misses = 0 -- dressings in a row that did not leave the gloves on
@@ -587,8 +591,29 @@ for item in string.gmatch("00676C21 077FF732 12CD39F1 3023C5CD 3E392FBB 46C38801
 end
 local earbuds_in = false -- seen on the last look at the player's clothes
 
+-- Some pairs show up on the lead as a different piece from the one put on (the
+-- game swaps in its own version). The mod learns those pieces the first time
+-- (see learn_pieces) so it can still tell the gloves are on and take them off.
+local seen_as: { [string]: string } = {} -- piece (variant + item, 16 hex digits) -> glove key
+do
+    local saved = vise.storage.get("seen_as")
+    if type(saved) == "table" then
+        for item, key in saved :: { [any]: any } do
+            if type(item) == "string" and type(key) == "string" then
+                seen_as[item] = key
+            end
+        end
+    end
+end
+
 local function is_glove(piece: string): boolean
-    return glove_items[string.sub(piece, -8)] == true
+    return glove_items[string.sub(piece, -8)] == true or seen_as[string.sub(piece, 3)] ~= nil
+end
+
+-- The glove key a piece stands for.
+local function glove_key_of(piece: string): string
+    local full = string.sub(piece, 3)
+    return seen_as[full] or full
 end
 
 -- The glove key the player wears now (nil: none), or false when it can't be
@@ -607,7 +632,7 @@ local function wearing(ped: string): (string | boolean | nil, string?)
             buds = true
         end
         if is_glove(piece) then
-            found = found or string.sub(piece, 3)
+            found = found or glove_key_of(piece)
         else
             table.insert(rest, piece)
         end
@@ -639,11 +664,14 @@ local function build_look(j: Job, ped: string): boolean
         return false
     end
     j.coll = c
+    local base: { [string]: boolean } = {}
     for _, piece in pieces do
         if not is_glove(piece) then
             call("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, piece)
+            base[piece] = true
         end
     end
+    j.base = base
     local g = j.glove
     if g ~= nil then
         local took = call("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, "0x" .. (g.key :: string))
@@ -662,15 +690,58 @@ local function start_job(glove: Glove?)
     job = { glove = glove, step = if glove then "request" else "build", waited = 0, fit_failed = false }
 end
 
+local learn: { glove: Glove, base: { [string]: boolean }, wait: number }? = nil
+
 local function finish(j: Job, ok: boolean)
     release(j)
     job = nil
     if ok then
+        if j.glove ~= nil and j.base ~= nil then
+            learn = { glove = j.glove :: Glove, base = j.base :: { [string]: boolean }, wait = 1.5 }
+        end
         return
     end
     if j.fit_failed then
         log("the game did not take " .. tostring(j.glove and j.glove.name))
     end
+end
+
+-- A moment after a pair goes on: if its own piece isn't there, whatever new
+-- piece came with it is how the game shows that pair.
+local function learn_pieces(ped: string)
+    local l = learn
+    learn = nil
+    if l == nil then
+        return
+    end
+    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(c) ~= "number" then
+        return
+    end
+    local ok = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
+    local list = pieces_of(c)
+    call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
+    if ok ~= true then
+        return
+    end
+    local own = "0X" .. (l.glove.key :: string)
+    local extra: { string } = {}
+    for _, piece in list do
+        if piece == own or seen_as[string.sub(piece, 3)] == l.glove.key then
+            return -- it shows up as itself (or as already learnt)
+        end
+        if not l.base[piece] then
+            table.insert(extra, piece)
+        end
+    end
+    if #extra == 0 or #extra > 2 then
+        return -- nothing new, or too much changed to tell
+    end
+    for _, piece in extra do
+        seen_as[string.sub(piece, 3)] = l.glove.key :: string
+        log(string.format("%s shows as %s", tostring(l.glove.name), piece))
+    end
+    vise.storage.set("seen_as", seen_as)
 end
 
 local function step_job(dt: number, ped: string)
@@ -754,6 +825,16 @@ local function pairs_for(m: Menu, kind: string): { Glove }
     end
     return out
 end
+
+local SETUP_ROWS = {
+    { "hats_here", "Gloves Next To Hats" },
+    { "wardrobe_here", "Put Wardrobe Here" },
+    { "remove_here", "Remove Spot Here" },
+    { "designer_here", "Designer Gloves Shelf Here" },
+    { "sports_here", "Sports Gloves Shelf Here" },
+    { "street_here", "Street Gloves Shelf Here" },
+    { "thrift_here", "Thrift Gloves Shelf Here" },
+}
 
 -- Try-on: the row the list has highlighted, followed from the same d-pad
 -- presses the list module reads (it has no way to say which row is lit).
@@ -929,15 +1010,6 @@ end
 
 -- VISE menu: pin spots ----------------------------------------------------------------
 
-local SETUP_ROWS = {
-    { "hats_here", "Gloves Next To Hats" },
-    { "wardrobe_here", "Put Wardrobe Here" },
-    { "remove_here", "Remove Spot Here" },
-    { "designer_here", "Designer Gloves Shelf Here" },
-    { "sports_here", "Sports Gloves Shelf Here" },
-    { "street_here", "Street Gloves Shelf Here" },
-    { "thrift_here", "Thrift Gloves Shelf Here" },
-}
 
 local bridge = MenuBridge.new()
 local page = bridge:add_menu("purchasable_gloves", "Gloves", "Put the gloves prompt where you stand.")
@@ -1433,6 +1505,7 @@ local hold = {
     label = "", -- the words; "" hides the prompt
     progress = 0, -- 0..1, the ring round the button
     armed = true, -- the button must be let go before a new hold counts
+    held_for = 0, -- seconds the button has been down
 }
 
 local function outlined(text: string, x: number, y: number, size: number, color: any)
@@ -1565,7 +1638,11 @@ local function step_hold(dt: number, ped: string)
     -- what a full hold does: off when gloves are on, else the last pair back on
     local action: any = nil -- true: off; a Glove: put it on
     hold.label = ""
-    if lead ~= nil and menu == nil and queued == nil and not ListMenu.is_open() and not UI.busy()
+    local wheel_open = vise.input.is_down(WHEEL_KEY) or vise.input.pad_is_down(WHEEL_PAD)
+    if wheel_open then
+        hold.armed = false -- let go and press again once the wheel is shut
+    end
+    if lead ~= nil and menu == nil and queued == nil and not wheel_open and not ListMenu.is_open() and not UI.busy()
         and call("PED::IS_PED_ON_FOOT", "h->b", ped) == true then
         local who = lead :: string
         if worn[who] ~= nil then
@@ -1579,7 +1656,12 @@ local function step_hold(dt: number, ped: string)
     end
     if not held then
         hold.label = "" -- shows only while the button is held
-        hold.armed, hold.progress = true, 0
+        hold.armed, hold.progress, hold.held_for = true, 0, 0
+        return
+    end
+    hold.held_for += dt
+    if hold.held_for < HOLD_DELAY then
+        hold.label, hold.progress = "", 0
         return
     end
     if action == nil or not hold.armed then
@@ -1724,6 +1806,13 @@ vise.on_tick(function(dt: number)
         if job ~= nil then
             step_job(dt, ped)
             return
+        end
+        local l = learn
+        if l ~= nil then
+            l.wait -= dt
+            if l.wait <= 0 then
+                learn_pieces(ped)
+            end
         end
         if trying ~= nil then
             return -- a pair on show: leave the lead as they are

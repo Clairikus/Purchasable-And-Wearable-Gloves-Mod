@@ -13,7 +13,8 @@ A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy 
 - **Anywhere, on foot:** hold **K** (keyboard) or **d-pad left** (controller) for a second to
   take your gloves off, and again to put the last pair back on. The button shows bottom right
   while held, with a pink ring that fills, as in Sleep In Car.
-  With earbuds or headphones on, d-pad left opens the game's radio, so the hold only works with
+  Nothing happens while the weapon wheel is open (Tab / LB), and the button only shows after
+  you've held it a moment. With earbuds or headphones on, d-pad left opens the game's radio, so the hold only works with
   **K** then.
 - **At your wardrobe:** **CHANGE GLOVES** lists the gloves you own, plus **Take Off Gloves**.
 - **Saving:** what you own and wear goes into your story save. If the game re-dresses Jason or
