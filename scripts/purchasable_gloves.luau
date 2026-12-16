@@ -631,38 +631,10 @@ local function start_job(glove: Glove?)
     job = { glove = glove, step = if glove then "request" else "build", waited = 0, fit_failed = false }
 end
 
--- DIAG: the pieces the player has on, a few times a session, to see how gloves show up.
-local dumps = 0
-local dump_in = -1
-local function dump_pieces(ped: string, why: string)
-    if dumps >= 6 then
-        return
-    end
-    dumps += 1
-    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
-    if type(c) ~= "number" then
-        return
-    end
-    call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
-    local list = pieces_of(c)
-    call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
-    local line = ""
-    for _, piece in list do
-        local mark = if is_glove(piece) then "*" else ""
-        line ..= mark .. string.sub(piece, 3) .. " "
-        if #line > 200 then
-            log(why .. ": " .. line)
-            line = ""
-        end
-    end
-    log(string.format("%s: %s(%d pieces)", why, line, #list))
-end
-
 local function finish(j: Job, ok: boolean)
     release(j)
     job = nil
     if ok then
-        dump_in = 1.5 -- DIAG: look at what is on once the game has applied it
         return
     end
     if j.fit_failed then
@@ -1523,12 +1495,6 @@ vise.on_tick(function(dt: number)
         if job ~= nil then
             step_job(dt, ped)
             return
-        end
-        if dump_in > 0 then
-            dump_in -= dt
-            if dump_in <= 0 then
-                dump_pieces(ped, "after dressing (" .. tostring(worn[lead :: string]) .. ")")
-            end
         end
         if trying ~= nil then
             return -- a pair on show: leave the lead as they are
