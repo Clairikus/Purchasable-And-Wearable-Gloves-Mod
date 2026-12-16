@@ -10,6 +10,9 @@ A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy 
   it before you buy, and your own gloves come back if you leave without buying. Each lead is only offered the pairs cut for their hands
   (gloves made for the other body leave the hands invisible). Buying a pair takes the price from your wallet and puts the
   gloves on. Pairs you own say *Owned*, and the pair you have on says *Wearing*.
+- **Anywhere, on foot:** hold **K** (keyboard) or **d-pad left** (controller) for a second to
+  take your gloves off, and again to put the last pair back on. The button shows bottom right
+  while held, with a pink ring that fills, as in Sleep In Car.
 - **At your wardrobe:** **CHANGE GLOVES** lists the gloves you own, plus **Take Off Gloves**.
 - **Saving:** what you own and wear goes into your story save. If the game re-dresses Jason or
   Lucia (a wardrobe change, a mission, a cutscene), the mod puts the gloves back on; if the

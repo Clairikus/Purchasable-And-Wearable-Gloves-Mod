@@ -42,6 +42,10 @@ local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
 local HATS_AHEAD = 0.7 -- Gloves Next To Hats: metres in front of the player ...
 local HATS_UP = -0.1 -- ... and up from the player's middle (about table height)
+local HOLD_KEY = "K" -- hold on the keyboard to take gloves off / put them back on
+local HOLD_PAD = "DPAD_LEFT" -- the same on a controller
+local HOLD_SECONDS = 1.0 -- how long to hold
+local RING_COLOR = { 0xFC, 0x94, 0xAF, 1 } -- #FC94AF, as in Sleep In Car
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
 local SETUP_PRESS = "DPAD_UP" -- ... and press this
@@ -398,6 +402,7 @@ local worn: { [string]: string } = {} -- "J" / "L" -> glove key
 -- wardrobe and its gloves come back with it.
 local looks: { [string]: { [string]: string } } = { J = {}, L = {} }
 local MAX_LOOKS = 60 -- outfits remembered for each lead
+local last_pair: { [string]: string } = {} -- lead -> the pair the hold button puts back on
 local last_look: { [string]: string } = {} -- lead -> the outfit seen at the last check
 local save_gen = -1
 local use_story_save = true
@@ -409,6 +414,11 @@ local function encode(): string
     end
     table.sort(keys)
     local out = "1|o=" .. table.concat(keys, ",") .. "|j=" .. (worn.J or "") .. "|l=" .. (worn.L or "")
+    for _, who in { "J", "L" } do
+        if last_pair[who] ~= nil then
+            out ..= "|" .. who .. "!" .. last_pair[who]
+        end
+    end
     for _, who in { "J", "L" } do
         local sigs = {}
         for sig in pairs(looks[who]) do
@@ -423,7 +433,7 @@ local function encode(): string
 end
 
 local function decode(payload: string?)
-    owned, worn, looks = {}, {}, { J = {}, L = {} }
+    owned, worn, looks, last_pair = {}, {}, { J = {}, L = {} }, {}
     if payload == nil then
         return
     end
@@ -441,6 +451,10 @@ local function decode(payload: string?)
             local who, sig, key = string.match(part, "^([JL]):(%x+)=(.+)$")
             if who ~= nil and sig ~= nil and key ~= nil and (key == "-" or by_key[key] ~= nil) then
                 looks[who][sig] = key
+            end
+            local lw, lk = string.match(part, "^([JL])!(%x+)$")
+            if lw ~= nil and lk ~= nil and by_key[lk] ~= nil then
+                last_pair[lw] = lk
             end
         end
     end
@@ -825,6 +839,11 @@ local function wear(g: Glove?)
     end
     local who = lead :: string
     trying = nil -- bought or chosen: no longer just on show
+    if g ~= nil then
+        last_pair[who] = g.key :: string
+    elseif worn[who] ~= nil then
+        last_pair[who] = worn[who]
+    end
     worn[who] = if g then g.key else nil
     local sig = last_look[who]
     if sig ~= nil then
@@ -1372,6 +1391,192 @@ local function keep_prompt(ped: string)
     log(string.format("prompt %s at %s (%s)", if here.where == "store" then STORE_PROMPT else WARDROBE_PROMPT, here.id, tostring(here.tier)))
 end
 
+-- Hold to take gloves off / put them back on ---------------------------------------
+-- The same hold button as Sleep In Car: drawn from shapes (sharp at 4K), the
+-- button of the device used last, and a #FC94AF ring that fills as you hold.
+
+local Draw = UI.draw
+local Look = UI.look
+local C = Look.colors
+local INK = { 28, 28, 33, 1 } -- the dark edge of the game's buttons
+local WHITE = { 249, 249, 249, 1 }
+local PROMPT_SCALE = 1.3 -- size next to the game's button hints
+local PAD_ANY = { "A", "B", "X", "Y", "LB", "RB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "LS", "RS", "START" }
+
+local device = "keyboard" -- "keyboard" | "xbox" | "playstation", from the input used last
+local function pad_kind(): string
+    local ok, kind = pcall(vise.input.pad_type)
+    if ok and (kind == "dualsense" or kind == "dualshock") then
+        return "playstation"
+    end
+    return "xbox"
+end
+
+local hold = {
+    label = "", -- the words; "" hides the prompt
+    progress = 0, -- 0..1, the ring round the button
+    armed = true, -- the button must be let go before a new hold counts
+}
+
+local function outlined(text: string, x: number, y: number, size: number, color: any)
+    local H = Look.hints
+    local o = H.outline * PROMPT_SCALE
+    local t = H.tracking * PROMPT_SCALE
+    for _, d in ipairs({ { -o, -o }, { o, -o }, { -o, o }, { o, o } }) do
+        Draw.text(text, x + d[1], y + d[2], { size = size, face = "heavy", color = C.outline, capline = true, tracking = t })
+    end
+    Draw.text(text, x, y, { size = size, face = "heavy", color = color, capline = true, tracking = t })
+end
+
+-- The button, b units square at (x, y): the key's letter, or the d-pad's left
+-- arrow in the controller's round button.
+local function draw_button(x: number, y: number, b: number)
+    local ring = b / 15
+    if device == "keyboard" then
+        Draw.round_rect(x, y, b, b, b * 0.2, INK)
+        Draw.round_rect(x + ring, y + ring, b - ring * 2, b - ring * 2, b * 0.16, WHITE)
+        Draw.text(HOLD_KEY, x + b / 2, y + b * 0.16, { size = b * 0.66, face = "heavy", color = INK, align = "center" })
+        return
+    end
+    Draw.shape("circle", x, y, b, b, INK)
+    Draw.shape("circle", x + ring, y + ring, b - ring * 2, b - ring * 2, WHITE)
+    -- a filled arrow pointing left, made of small round dots (turned shapes
+    -- come out squashed on a wide screen, dots don't)
+    local cx, cy = x + b / 2, y + b / 2
+    local half = b * 0.2 -- half the arrow's height and width
+    local d = b * 0.07
+    local cols = 14
+    for i = 0, cols do
+        local t = i / cols -- 0 at the tip, 1 at the back
+        local px = cx - half + 2 * half * t
+        local h = half * t
+        local rows = math.max(1, math.floor(h * 2 / (d * 0.6)))
+        for j = 0, rows do
+            local py = cy - h + 2 * h * j / rows
+            Draw.shape("circle", px - d / 2, py - d / 2, d, d, INK)
+        end
+    end
+end
+
+-- A ring round the button that fills clockwise from the top as it is held:
+-- a thin outline made of small round dots, close enough to read as one line.
+local RING_DOTS = 120
+local function draw_ring(cx: number, cy: number, r: number, fraction: number)
+    local d = 3 * PROMPT_SCALE
+    local lit = math.floor(fraction * RING_DOTS + 0.5)
+    for i = 0, lit - 1 do
+        local a = i / RING_DOTS * 2 * math.pi
+        local px, py = cx + r * math.sin(a), cy - r * math.cos(a)
+        Draw.shape("circle", px - d / 2, py - d / 2, d, d, RING_COLOR)
+    end
+end
+
+-- "[button] GLOVES OFF" in the game's prompt look, bottom right, while held.
+local function draw_hold()
+    if hold.label == "" then
+        return
+    end
+    local H = Look.hints
+    local b = H.button * PROMPT_SCALE
+    local cap = H.cap * PROMPT_SCALE
+    local size = Draw.cap_size(cap, "heavy")
+    local word = string.upper(hold.label)
+    local word_w = Draw.measure(word, size, "heavy", H.tracking * PROMPT_SCALE)
+    local right = Draw.width() - H.right
+    local middle = H.button_top + H.button / 2
+    local word_x = right - word_w
+    local x = word_x - H.word_gap * PROMPT_SCALE * 1.4 - b
+    local button_y = middle - b / 2
+    draw_button(x, button_y, b)
+    if hold.progress > 0 then
+        draw_ring(x + b / 2, button_y + b / 2, b / 2 + 4 * PROMPT_SCALE, hold.progress)
+    end
+    outlined(word, word_x, middle - cap / 2, size, C.text)
+end
+
+UI.hud(function(_dt: number)
+    draw_hold()
+end)
+
+-- The kit draws in units of a 1080-high screen; it needs the real size to be sharp at 4K.
+local screen_check = 0
+local function keep_screen_size(dt: number)
+    screen_check -= dt
+    if screen_check > 0 then
+        return
+    end
+    screen_check = 2
+    local bw, bh = buffer.create(8), buffer.create(8)
+    local ok = pcall(vise.native.call, "GRAPHICS::GET_ACTUAL_SCREEN_RESOLUTION", "buf,buf->", bw, bh)
+    if not ok then
+        return
+    end
+    local w, h = buffer.readi32(bw, 0), buffer.readi32(bh, 0)
+    if w >= 320 and h >= 200 and w <= 16384 and h <= 16384 then
+        Draw.set_screen(w, h)
+    end
+end
+
+-- Each tick: follow the device, fill the ring while held, and swap the gloves when full.
+local function step_hold(dt: number, ped: string)
+    keep_screen_size(dt)
+    local key_down = vise.input.is_down(HOLD_KEY)
+    local pad_down = vise.input.pad_is_down(HOLD_PAD)
+    if key_down then
+        device = "keyboard"
+    elseif pad_down then
+        device = pad_kind()
+    elseif vise.input.pad_connected() then
+        for _, btn in ipairs(PAD_ANY) do
+            if vise.input.pad_just_pressed(btn) then
+                device = pad_kind()
+                break
+            end
+        end
+        if device ~= "keyboard" then
+            device = pad_kind() -- follows a controller swap
+        end
+    end
+    local held = key_down or pad_down
+
+    -- what a full hold does: off when gloves are on, else the last pair back on
+    local action: any = nil -- true: off; a Glove: put it on
+    hold.label = ""
+    if lead ~= nil and menu == nil and queued == nil and not ListMenu.is_open() and not UI.busy()
+        and call("PED::IS_PED_ON_FOOT", "h->b", ped) == true then
+        local who = lead :: string
+        if worn[who] ~= nil then
+            hold.label, action = "Gloves Off", true
+        else
+            local back = last_pair[who]
+            if back ~= nil and by_key[back] ~= nil and owned[back] and fits_lead(by_key[back]) then
+                hold.label, action = "Gloves On", by_key[back]
+            end
+        end
+    end
+    if not held then
+        hold.label = "" -- shows only while the button is held
+        hold.armed, hold.progress = true, 0
+        return
+    end
+    if action == nil or not hold.armed then
+        hold.progress = 0
+        if action == nil then
+            hold.label = ""
+        end
+        return
+    end
+    hold.progress = math.min(1, hold.progress + dt / HOLD_SECONDS)
+    if hold.progress >= 1 then
+        hold.armed, hold.progress, hold.label = false, 0, ""
+        if action == true then
+            wear(nil)
+        else
+            wear(action :: Glove)
+        end
+    end
+end
+
 -- Main ---------------------------------------------------------------------------------
 
 if not vise.native.available() then
@@ -1412,6 +1617,7 @@ vise.on_tick(function(dt: number)
         end
         lead = who(ped)
         do_pending(ped)
+        step_hold(dt, ped)
 
         -- the list menu
         local event, row = ListMenu.update()
