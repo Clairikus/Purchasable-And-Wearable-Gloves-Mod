@@ -575,6 +575,15 @@ local function pieces_of(c: number): { string }
     return out
 end
 
+-- Earbuds (garment type headphonesinner in the wardrobe data): with them in,
+-- d-pad left is the game's own button for them, so the hold ignores the pad.
+local EARBUD_ITEMS: { [string]: boolean } = {}
+for item in string.gmatch("00676C21 077FF732 12CD39F1 3023C5CD 3E392FBB 46C38801 46FDF635 54DD23F9 5D49550B "
+    .. "6C0E7A3C A25AACF5 A7B60A15 ADF2D57C B481D143 C59FB7F4 E499856E EECAC8E8 F81547F8 F9FDC1D7 FB46E856 FFD1E7E2", "%x+") do
+    EARBUD_ITEMS[item] = true
+end
+local earbuds_in = false -- seen on the last look at the player's clothes
+
 local function is_glove(piece: string): boolean
     return glove_items[string.sub(piece, -8)] == true
 end
@@ -589,7 +598,11 @@ local function wearing(ped: string): (string | boolean | nil, string?)
     local found: string? = nil
     local rest: { string } = {}
     local ok = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
+    local buds = false
     for _, piece in pieces_of(c) do
+        if EARBUD_ITEMS[string.sub(piece, -8)] then
+            buds = true
+        end
         if is_glove(piece) then
             found = found or string.sub(piece, 3)
         else
@@ -600,6 +613,7 @@ local function wearing(ped: string): (string | boolean | nil, string?)
     if ok ~= true or #rest == 0 then
         return false, nil
     end
+    earbuds_in = buds
     table.sort(rest)
     local sig = string.sub(hash_key(vise.mm3_64(table.concat(rest, ","))), -8)
     return found, sig
@@ -1522,6 +1536,12 @@ local function step_hold(dt: number, ped: string)
     keep_screen_size(dt)
     local key_down = vise.input.is_down(HOLD_KEY)
     local pad_down = vise.input.pad_is_down(HOLD_PAD)
+    if pad_down and vise.input.pad_just_pressed(HOLD_PAD) then
+        wearing(ped) -- fresh look: earbuds in?
+    end
+    if earbuds_in then
+        pad_down = false -- d-pad left is the earbuds' button then (the keyboard still works)
+    end
     if key_down then
         device = "keyboard"
     elseif pad_down then
