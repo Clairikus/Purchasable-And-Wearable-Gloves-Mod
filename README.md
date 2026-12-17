@@ -1,90 +1,132 @@
-# Purchasable & Wearable Gloves Mod
+# Purchasable & Wearable Gloves
 
-A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI. It lets you buy any of the game's gloves
-(74 pairs in 125 colours) in clothing stores, and put them on or take them off at your wardrobe.
+A [VISE](https://github.com/letilav0/VISE) Luau mod for GTA VI that lets you buy the game's gloves
+in clothing stores and wear them: 74 pairs in 125 colours, sold by store type, saved with your
+outfits, and taken off or put back on with one held button.
 
-## How it works
-
-- **In a store:** the game's own **Y** prompt shows **BROWSE GLOVES**. It opens the game's list
-  menu: pick a kind, then a pair. The highlighted pair goes on your character so you can see
-  it before you buy, and your own gloves come back if you leave without buying. Each lead is only offered the pairs cut for their hands
-  (gloves made for the other body leave the hands invisible). Buying a pair takes the price from your wallet and puts the
-  gloves on. Pairs you own say *Owned*, and the pair you have on says *Wearing*.
-- **Anywhere, on foot:** hold **K** (keyboard) or **d-pad left** (controller) for a second to
-  take your gloves off, and again to put the last pair back on. The button shows bottom right
-  while held, with a pink ring that fills, as in Sleep In Car.
-  Nothing happens while the weapon wheel is open (Tab / LB), and the button only shows after
-  you've held it a moment. With earbuds or headphones on, d-pad left opens the game's radio, so the hold only works with
-  **K** then.
-- **At your wardrobe:** **CHANGE GLOVES** lists the gloves you own, plus **Take Off Gloves**.
-- **Saving:** what you own and wear goes into your story save. If the game re-dresses Jason or
-  Lucia (a wardrobe change, a mission, a cutscene), the mod puts the gloves back on; if the
-  game keeps taking them off (the wardrobe screen is open), it tries again every 20 seconds.
-- **Gloves with each outfit:** the mod remembers which gloves go with each outfit (every piece
-  but the gloves). Put gloves on, or take them off, while wearing an outfit, and the next time
-  you pick that outfit in the game's wardrobe the same gloves come back with it. An outfit the
-  mod hasn't seen keeps the gloves you have on. Up to 60 outfits per lead, kept in the save
-  entry. The gloves still don't show in the game's own outfit list: that list only holds
-  clothes in the game's inventory, which VISE can't write to safely.
-
-VISE can't add rows to the game's own store or wardrobe menus, so the gloves get a menu of their
-own, built from the game's list menu, prompt and font.
-
-### Which store sells what
-
-| Stores | Gloves |
-|---|---|
-| Thrift (Bargain World, Dr Froogal, Hamlet Thrift, Aline's, ...) | work, disposable, rubber, heat-resistant |
-| Street (Slinger, This / That, Mid, Suburban, A1 Fashions, ...) | tactical, hand wraps, novelty |
-| Sports (Alpha Sports, Endzone, Eris) | sports gloves, hand wraps |
-| Designer (Ferruccio Tucci, Nola, Miller & Sons, ...) | dress gloves |
-
-Souvenir and swimwear shops don't sell gloves. Every pair, price and store is in
-[docs/gloves-list.md](docs/gloves-list.md). Buying pays with cash, or with the bank when the
-wallet is short.
-
-### Where the prompt is
-
-The mod knows all 63 of those stores by the middle of the building, worked out from the
-[libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6 map and checked
-against 10 known positions (within about 10 m). Once you are inside (the game puts you in an
-interior), the mod looks round you for the store's staff (the game's clothing shopkeeper models)
-and puts the prompt on the counter in front of the cashiers: the staff member with most
-colleagues near them, between them and the nearest one. A store with none of those models uses
-any other service staff it finds (not security). A store where it finds no staff has no prompt.
-
-To pin it somewhere else instead, such as next to a store's hats, stand at the hats and press **End** (keyboard) or hold **LB**
-and press **d-pad up** (controller). Pick **Gloves Next To Hats** from the list that opens. The
-same list has **Put Wardrobe Here** for your safehouse wardrobe, which the wardrobe menu needs,
-and **Remove Spot Here**. Pinned spots are kept in `<scripts>\.data\purchasable_gloves.json`.
-
-## Requirements
-
-- GTA VI build 1.0.2.1 with a runner that loads VISE (tested with VODKA)
-- VISE 0.5.2 or later, with `enable_luau_watch = true` in `vise.ini`. The profile needs
-  `hooks.outfit_collections`, `hooks.model_outfits`, `hooks.outfit_items` and `hooks.text_labels`.
-  `profiles/1.0.2.1.json` has all four.
+> **Early version.** The mod is primitive for now. VISE can't add rows to the game's own store
+> or wardrobe menus yet, so the gloves have a menu of their own (built from the game's list menu,
+> prompt and font), and they don't appear in the game's own outfit list. Full integration with the
+> wardrobe and the native store screens needs future VISE updates.
 
 ## Install
 
-Copy `scripts\purchasable_gloves.luau` into your runner's `scripts` folder (the one VISE watches).
-`vise.log` should then show `purchasable_gloves: loaded; 125 gloves, ...`.
+1. Install VISE 0.5.2 or later with a runner that loads it (tested with VODKA) on GTA VI build
+   1.0.2.1. In `vise.ini`, `enable_luau_watch` must be `true` (the default).
+2. Download this mod: the green **Code** button at the top of this page > **Download ZIP**.
+   Unzip it anywhere.
+3. Copy `scripts\purchasable_gloves.luau` into your runner's `scripts` folder, the one VISE
+   watches (for VODKA: `%LOCALAPPDATA%\VODKA\scripts\`). Only that one file is needed.
+4. Start the game, or keep playing if it's already running: VISE loads the script within a few
+   seconds.
+5. To check it loaded, open `vise.log` (next to the `scripts` folder). It should say
+   `purchasable_gloves: loaded; 125 gloves, 63 known stores, ...`.
 
-## Not tested yet
+To uninstall, delete `purchasable_gloves.luau` from the `scripts` folder.
 
-- **Fit:** each pair is worn by either men or women in the game's data, never both, and the mod
-  offers Jason the men's and Lucia the women's (the *Fits* column in the list). 5 colours are only
-  worn by story characters, so they are offered to both.
-- **Counter:** checked in Mid, Ocean Beach only. `vise.log` says `cashier found in <store>` for
-  each store, with `not shopkeeper models` when it fell back to other staff.
-- **Names:** the game's data has no names for gloves, so they are named by kind and number
+## How it works
+
+### Buying gloves
+
+Walk into a clothing store. A **BROWSE GLOVES** prompt appears on the counter in front of the
+cashier, using the game's own prompt. Press it to open the gloves menu:
+
+1. Pick a kind of glove, then scroll through the pairs.
+2. The highlighted pair goes on your character so you can see it before you pay. Leave without
+   buying and your own gloves come back.
+3. Buy a pair and it's paid from your wallet (or your bank, if the wallet is short), and goes on.
+
+Pairs you own say *Owned*, and the pair you have on says *Wearing*. Jason is only offered pairs
+made for him and Lucia only pairs made for her, because the other lead's gloves leave the hands
+invisible.
+
+### Which store sells what
+
+Every store sells the gloves that fit its type:
+
+| Store type | Examples | Gloves |
+|---|---|---|
+| Thrift | Bargain World, Dr Froogal, Hamlet Thrift, Aline's | work, disposable, rubber, heat-resistant |
+| Street | Slinger, This / That, Mid, Suburban, A1 Fashions | tactical, hand wraps, novelty |
+| Sports | Alpha Sports, Endzone, Eris | sports gloves, hand wraps |
+| Designer | Ferruccio Tucci, Nola, Miller & Sons | dress gloves |
+
+Souvenir and swimwear shops don't sell gloves. Every pair, with its price and stores, is listed
+in [docs/gloves-list.md](docs/gloves-list.md).
+
+### Taking gloves off and on
+
+On foot, hold **K** (keyboard) or **d-pad left** (controller) to take your gloves off. Hold it
+again to put them back on. After a short moment a button appears in the bottom right, with a
+pink ring that fills as you hold.
+
+- Nothing happens while the weapon wheel is open (Tab / LB).
+- With earbuds or headphones on, d-pad left opens the game's radio, so on a controller the hold
+  is ignored. **K** still works.
+
+### How gloves are saved with outfits
+
+The game's wardrobe doesn't know about the mod's gloves, so the mod keeps its own record. It
+recognises each outfit by every piece of clothing except the gloves.
+
+- Put gloves on (or take them off) while wearing an outfit, and the mod remembers that for that
+  outfit.
+- When you switch to an outfit in the game's wardrobe, the mod puts on that outfit's gloves, or
+  takes them off if it has none. Gloves from the outfit you had before are forgotten.
+- Holding the button to take gloves off or put them back only affects the current outfit's
+  gloves. It doesn't change what the outfit has saved.
+- The mod remembers up to 60 outfits for each lead.
+
+If the game re-dresses your character (a mission, a cutscene, the wardrobe), the mod puts the
+gloves back on. What you own and wear is kept in your story save, so loading an older save gives
+back what you had then.
+
+### Moving the prompt (optional)
+
+To put the store prompt somewhere else, such as next to a store's hats, stand there and press
+**End** (keyboard) or hold **LB** and press **d-pad up** (controller), then pick **Gloves Next To
+Hats**. The same list has **Put Wardrobe Here**, which adds a **CHANGE GLOVES** menu at your
+safehouse wardrobe (the gloves you own, plus **Take Off Gloves**), and **Remove Spot Here**.
+
+## Known limitations
+
+- **Not in the game's own menus.** The gloves have their own menu, and they don't show in the
+  game's wardrobe or saved outfit list. That list only holds clothes in the game's inventory,
+  which VISE can't write to safely yet.
+- **The counter is found by the staff.** The mod finds the cashier by the game's shopkeeper
+  models. A store where it finds no staff has no prompt, rather than one in an odd place.
+  `vise.log` says `cashier found in <store>` each time.
+- **Store positions are approximate.** The 63 stores come from a community map and are accurate
+  to about 10 m.
+- **Names.** The game's data has no names for gloves, so they are named by kind and number
   (*Work Gloves 3B*).
-- **Store positions:** the 63 store positions are approximate.
+- **Some pairs don't show on the leads.** A few pairs are only worn by other characters in the
+  game. If a pair never appears on your hands, the mod refunds it and removes it from that
+  lead's menu.
+- **Controllers.** If VISE doesn't see your controller (for example a DualSense through Steam
+  Input), the mod reads d-pad left through the game instead.
+
+## Files
+
+```
+scripts/
+  purchasable_gloves.luau    the mod (the only file you need)
+docs/
+  gloves-list.md             every pair, its price and the stores that sell it
+tools/
+  make_gloves_data.py        builds the glove table from the wardrobe data
+  make_gloves_list.py        builds docs/gloves-list.md
+  make_staff_list.py         builds the list of store staff models
+```
+
+Data the mod saves (pinned spots, and a fallback copy of what you own) is in
+`scripts\.data\purchasable_gloves.json`. Delete it to start again.
 
 ## Credits
 
 - Glove data: the wardrobe dumps from
   [kerosene-protagonist-extra](https://github.com/jhonboy123/kerosene-protagonist-extra) (MIT),
   read by `tools/make_gloves_data.py`.
-- Store positions: the [libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6 map,
-  fitted to game coordinates with places from [gtadb.org](https://gtadb.org) (CC BY 4.0), as shipped in MKTrainerVI.
+- Store positions: the [libertycity.net](https://libertycity.net/map/gta6/clothing-stores/) GTA 6
+  map, fitted to game coordinates with places from [gtadb.org](https://gtadb.org) (CC BY 4.0).
+- By Clairikus. Also see [Sleep In Your Car](https://github.com/Clairikus/Sleep-In-Vehicle-).

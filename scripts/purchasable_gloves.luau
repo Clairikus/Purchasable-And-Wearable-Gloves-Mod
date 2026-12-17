@@ -1741,12 +1741,6 @@ local function step_hold(dt: number, ped: string)
             hold.label, action = "Gloves On", by_key[mine]
         end
     end
-    if pad_pressed or (key_down and vise.input.just_pressed(HOLD_KEY)) then
-        log(string.format("hold: pad %s key %s earbuds %s wheel %s lead %s worn %s last %s action %s menu %s busy %s",
-            tostring(pad_down), tostring(key_down), tostring(earbuds_in), tostring(wheel_open), tostring(lead),
-            tostring(lead and worn[lead :: string]), tostring(lead and last_pair[lead :: string]), tostring(action),
-            tostring(menu ~= nil), tostring(UI.busy())))
-    end
     if not held then
         hold.label = "" -- shows only while the button is held
         hold.armed, hold.progress, hold.held_for = true, 0, 0
