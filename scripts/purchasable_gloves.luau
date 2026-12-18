@@ -27,6 +27,15 @@
 -- change, a mission or a cutscene; the script puts the gloves back on.
 --
 -- Built on VISE 0.5.2 (list_menu_helpers, prompt_helpers, menu_bridge, ui_kit).
+--
+-- v2: the game's own wardrobe (needs the VISE NativeUI fork, 0.8.0-nativeui or later)
+--   When the fork's item natives are there, every pair you own is put into the
+--   game's wardrobe under Accessories (in a Gloves section when the fork can
+--   make one), so you pick gloves in the wardrobe like any other piece. Then
+--   there are no keys: no hold button, no End setup list, no CHANGE GLOVES
+--   prompt. Buying still happens at the store counter (BROWSE GLOVES).
+--   On stock VISE (0.8.0 and older) the mod works as in v1 and says so once in
+--   vise.log. See "Native wardrobe (v2)" below for how the items are made.
 
 local ListMenu = require("list_menu_helpers")
 local Prompt = require("prompt_helpers")
@@ -52,6 +61,14 @@ local RING_COLOR = { 0xFC, 0x94, 0xAF, 1 } -- #FC94AF, as in Sleep In Car
 local SETUP_KEY = "END" -- keyboard key that opens the setup list
 local SETUP_HOLD = "LB" -- controller: hold this ...
 local SETUP_PRESS = "DPAD_UP" -- ... and press this
+local NATIVE_WARDROBE = true -- v2: put owned gloves in the game's wardrobe when the VISE fork allows it
+local V2_KEEP_ON = false -- v2: also keep re-dressing the gloves like v1 (off: the game's wardrobe decides)
+local TEST_FREE_GLOVE = false -- dev/test: put one pair in the wardrobe for free (Work Gloves 1 / Lucia: Work Gloves 3)
+
+-- "unknown" until the first check, "native" with the fork's wardrobe natives,
+-- "stock" without them (v1 behaviour), "off" after a native failed hard.
+local native_mode = "unknown"
+local wardrobe_dirty = true -- owned gloves to (re)put in the game's wardrobe
 
 -- The words. The game shows list rows and prompts in capitals.
 local STORE_PROMPT = "BROWSE GLOVES"
@@ -1071,6 +1088,7 @@ local function pick(m: Menu, row: number)
             return
         end
         owned[key] = true
+        wardrobe_dirty = true -- v2: into the game's wardrobe too
         log(string.format("bought %s for $%d", g.name :: string, price))
     end
     wear(g)
@@ -1476,6 +1494,9 @@ local function find_place(ped: string): Place?
         return nil
     end
     for i, s in spots do
+        if s.kind == "wardrobe" and native_mode == "native" then
+            continue -- v2: the game's own wardrobe has the gloves
+        end
         if math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2 + (s.z - z) ^ 2) <= SPOT_RADIUS then
             return { where = s.kind, tier = s.tier, id = "spot" .. i, x = s.x, y = s.y, z = s.z }
         end
@@ -1769,6 +1790,297 @@ local function step_hold(dt: number, ped: string)
     end
 end
 
+-- Native wardrobe (v2) -----------------------------------------------------------------
+-- With the VISE NativeUI fork, each owned pair becomes a real wardrobe item:
+--   1. VISE::_ITEM_INFO_ADD(glove, template) gives the glove an item record
+--      cloned from a watch (the game has no record for any glove), so the
+--      wardrobe lists it with the accessories.
+--   2. VISE::_ITEM_SET_ADD_SECTION(Accessories, "GLOV", Watches node, glove)
+--      makes a Gloves section under Wardrobe > Accessories holding the first
+--      glove; every other glove is added next to that one with
+--      VISE::_ITEM_SET_ADD_LIKE(glove, first glove). On forks without the
+--      section native, _ITEM_SET_ADD_LIKE(glove, template) lists each glove
+--      next to the template watch (with the watches).
+--   3. VISE::_WARDROBE_GRANT(glove, slot, 1) adds it to the lead's wardrobe in
+--      the template's slot (0 added, 1 already there).
+-- The template is a watch the lead owns, found with VISE::_WARDROBE_SLOT_OF
+-- (non-zero slot = owned) over the watch list below, the lead's own watches
+-- first. Owning it matters twice: its record is surely loaded, and its slot is
+-- the one the wardrobe files watches under. With no owned watch the mod uses
+-- the Takio Digital Sports Watch (8459F6C8, which a new Jason owns) and the
+-- watches slot 01ADD2EE seen in game. The work runs once after the natives
+-- are there, again after a save is loaded or the lead changes, and after each
+-- purchase, a few gloves per tick.
+
+local N_INFO_ADD = "0x5649534549494144" -- VISE::_ITEM_INFO_ADD    u64,u64->i32
+local N_SLOT_OF = "0x5649534557534C54" -- VISE::_WARDROBE_SLOT_OF u64->u32
+local N_GRANT = "0x5649534557475254" -- VISE::_WARDROBE_GRANT   u64,u64,u64->i32
+local N_SET_SECTION = "0x5649534553414453" -- VISE::_ITEM_SET_ADD_SECTION u64,u64,u64,u64->i32 (parent, key, template node, item)
+local N_SET_LIKE = "0x564953455341444C" -- VISE::_ITEM_SET_ADD_LIKE u64,u64->i32 (item, template)
+local ACCESSORIES_KEY = 0x022D877B -- Wardrobe > Accessories
+local GLOVES_KEY = 0x474C4F56 -- "GLOV": the new Gloves section
+local WATCHES_NODE = 0xDBE270F9 -- the Watches section, copied for Gloves
+local DEFAULT_TEMPLATE = 0x8459F6C8 -- Takio Digital Sports Watch (Jason)
+local WATCHES_SLOT = 0x01ADD2EE -- the slot owned watches sit in
+local TEST_GLOVES: { [string]: number } = { J = 0x20F4D4A8, L = 0xE981162F } -- Work Gloves 1 / Work Gloves 3
+local PER_TICK = 4 -- gloves handled per tick
+local SETTLE_SECONDS = 5 -- wait after a load before touching the wardrobe
+local TEMPLATE_TRIES = 6 -- looks for an owned watch (SETTLE_SECONDS apart) before using the default
+
+-- Watches (wardrobe category Watches), Jason's then Lucia's, from the
+-- Kerosene wardrobe catalogue in the fork's vise-menu.
+local WATCHES: { [string]: { number } } = {
+    J = { 0x8459F6C8, 0x9232927D, 0xCBC90BF8, 0xFD0BEE7D, 0xAA794955, 0x9987A772, 0x55701E08, 0x47AF03C2,
+        0x0E9A1195, 0xBD0D6D41, 0x5D752F4E, 0x55C9D860, 0xC24FBEB7, 0xE3F8C1FE, 0xD12F9C6C, 0xE7847A6B,
+        0x79EEEBD3, 0x3ECF2F6C, 0xBD36EECF },
+    L = { 0xCF773D5A, 0x79BB107B, 0xBDB599D7, 0x5E23594C, 0xAD94782D, 0x8BE8B4D6, 0xD939CF7F, 0xD7054BE6,
+        0xE78A6C20, 0x9C5E55C1, 0x06CDA1E6, 0x4F490BF6 },
+}
+
+local function hex(n: number): string
+    return string.format("0x%08X", n)
+end
+
+-- One native call; ok false when the native is missing or refused the call.
+local function ncall(target: string, sig: string, ...: any): (boolean, any)
+    local ok, r = pcall(vise.native.call, target, sig, ...)
+    return ok, r
+end
+
+-- Whether the fork's wardrobe natives exist (asked with a read-only call).
+local function probe_native_wardrobe(): boolean
+    local ok = ncall(N_SLOT_OF, "u64->u32", hex(DEFAULT_TEMPLATE))
+    return ok
+end
+
+type Setup = { lead: string, queue: { number }, template: number, slot: number, added: number,
+    failed: number, first_error: string?, wait: number, tries: number, set_tries: number, done: boolean }
+local setup: Setup? = nil
+local set_native = "section" -- "section", then "like", then "none" as the fork turns out to lack them
+local wardrobe_lead: string? = nil
+
+local function find_template(who: string): (number, number)
+    local other = if who == "J" then "L" else "J"
+    for _, list in { WATCHES[who], WATCHES[other] } do
+        for _, h in list do
+            local ok, slot = ncall(N_SLOT_OF, "u64->u32", hex(h))
+            if ok and type(slot) == "number" and slot ~= 0 then
+                return h, slot
+            end
+        end
+    end
+    return DEFAULT_TEMPLATE, 0
+end
+
+local function start_setup(who: string)
+    local items: { number } = {}
+    local seen: { [string]: boolean } = {}
+    for _, g in GLOVES do
+        if owned[g.key :: string] and fits_lead(g) and not seen[g.item] then
+            seen[g.item] = true
+            table.insert(items, tonumber(g.item, 16) :: number)
+        end
+    end
+    if TEST_FREE_GLOVE then
+        local t = TEST_GLOVES[who]
+        if not seen[string.format("%08X", t)] then
+            table.insert(items, t)
+        end
+    end
+    setup = { lead = who, queue = items, template = 0, slot = 0, added = 0, failed = 0, wait = SETTLE_SECONDS, tries = 0, set_tries = 0, done = false }
+end
+
+-- A glove already in the Gloves section, this game session. The section is
+-- made with one glove; the others are added next to it with _ITEM_SET_ADD_LIKE.
+local section_anchor: number? = nil
+local SET_TRIES = 6 -- waits (SETTLE_SECONDS apart) for the game's item sets to load
+
+-- Lists the glove in the wardrobe menu: "ok", "later" (the item sets are not
+-- loaded yet: -1) or "stop" (a set native faulted: -2, the fork's item natives are off).
+local function list_in_menu(s: Setup, item: number): string
+    local function like(anchor: number): (boolean, number)
+        local ok, r = ncall(N_SET_LIKE, "u64,u64->i32", hex(item), hex(anchor))
+        if not ok then
+            set_native = "none"
+            log("no _ITEM_SET_ADD_LIKE in this VISE (" .. tostring(r) .. "); the wardrobe may not list the gloves")
+            return false, 0
+        end
+        return true, if type(r) == "number" then r else 0
+    end
+    local function section(): (boolean, number)
+        local ok, r = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
+            hex(WATCHES_NODE), hex(item))
+        if not ok then
+            set_native = "like"
+            log("no _ITEM_SET_ADD_SECTION in this VISE (" .. tostring(r) .. "); gloves go next to the watches")
+            return false, 0
+        end
+        return true, if type(r) == "number" then r else 0
+    end
+    if set_native == "section" then
+        local anchor = section_anchor
+        if anchor ~= nil and anchor ~= item then
+            local ok, r = like(anchor)
+            if ok and r ~= 0 then
+                return if r == -2 then "stop" elseif r == -1 then "later" else "ok"
+            end
+            -- 0: no node holds the anchor any more (the sets were reloaded) or the
+            -- glove is listed already; making the section tells which
+        end
+        if set_native == "section" then
+            local ok, r = section()
+            if ok then
+                if r == -2 then
+                    return "stop"
+                elseif r == -1 then
+                    return "later"
+                elseif r >= 1 then
+                    section_anchor = item
+                    vise.storage.set("section_anchor", item)
+                    return "ok"
+                elseif section_anchor == nil then
+                    -- the section is there but this script doesn't know a glove in
+                    -- it (a hot reload): try the gloves it may hold
+                    local tries: { number } = {}
+                    local stored = vise.storage.get("section_anchor")
+                    if type(stored) == "number" then
+                        table.insert(tries, stored)
+                    end
+                    for _, g in GLOVES do
+                        if owned[g.key :: string] then
+                            table.insert(tries, tonumber(g.item, 16) :: number)
+                        end
+                    end
+                    for _, c in tries do
+                        if c ~= item then
+                            local okl, rl = like(c)
+                            if not okl then
+                                break
+                            elseif rl >= 1 then
+                                section_anchor = c
+                                return "ok"
+                            end
+                        end
+                    end
+                end
+                return "ok" -- already listed
+            end
+        end
+    end
+    if set_native == "like" then
+        local ok, r = like(s.template)
+        if ok and (r == -1 or r == -2) then
+            return if r == -2 then "stop" else "later"
+        end
+    end
+    return "ok"
+end
+
+-- Puts one glove in the wardrobe: "ok", "later" (try again in a while) or
+-- "stop" (the fork turned its item natives off).
+local function put_in_wardrobe(s: Setup, item: number): string
+    local function fail(what: string)
+        s.failed += 1
+        if s.first_error == nil then
+            s.first_error = string.format("%08X %s", item, what)
+        end
+    end
+    local ok, r = ncall(N_INFO_ADD, "u64,u64->i32", hex(item), hex(s.template))
+    if not ok or r ~= 1 then
+        fail("info add -> " .. tostring(r))
+        return "ok"
+    end
+    if s.set_tries <= SET_TRIES then
+        local listed = list_in_menu(s, item)
+        if listed == "stop" then
+            return "stop"
+        elseif listed == "later" then
+            s.set_tries += 1
+            if s.set_tries <= SET_TRIES then
+                return "later"
+            end
+            log("the game's item sets never loaded; gloves go in the wardrobe without a menu entry")
+        end
+    end
+    local okg, rg = ncall(N_GRANT, "u64,u64,u64->i32", hex(item), hex(s.slot), 1)
+    if not okg or type(rg) ~= "number" then
+        fail("grant failed: " .. tostring(rg))
+        return "ok"
+    end
+    if rg == 0 or rg == 1 then
+        s.added += 1
+        return "ok"
+    end
+    fail("grant -> " .. tostring(rg))
+    return if rg == -6 then "stop" else "ok" -- -6: the grant faulted
+end
+-- Runs every tick in native mode; cheap unless there is work.
+local function step_wardrobe(dt: number)
+    if lead ~= wardrobe_lead then
+        wardrobe_lead = lead
+        wardrobe_dirty = true
+    end
+    local who = lead
+    if who == nil then
+        return
+    end
+    if wardrobe_dirty then
+        wardrobe_dirty = false
+        local was = setup
+        start_setup(who :: string)
+        if was ~= nil and was.lead == who and was.template ~= 0 and setup ~= nil then
+            -- a purchase while set up: no need to wait or look for the watch again
+            local s = setup :: Setup
+            s.template, s.slot, s.wait = was.template, was.slot, 0
+        end
+    end
+    local s = setup
+    if s == nil or s.done then
+        return
+    end
+    if s.wait > 0 then
+        s.wait -= dt
+        return
+    end
+    if s.template == 0 then
+        local t, slot = find_template(s.lead)
+        if slot == 0 and s.tries < TEMPLATE_TRIES then
+            s.tries += 1
+            s.wait = SETTLE_SECONDS -- the wardrobe may still be loading
+            return
+        end
+        s.template, s.slot = t, if slot ~= 0 then slot else WATCHES_SLOT
+        log(string.format("wardrobe template %08X slot %08X%s; %d gloves to add", s.template, s.slot,
+            if slot == 0 then " (no owned watch found: defaults)" else "", #s.queue))
+    end
+    for _ = 1, PER_TICK do
+        local item = table.remove(s.queue)
+        if item == nil then
+            break
+        end
+        local r = put_in_wardrobe(s, item)
+        if r == "later" then
+            table.insert(s.queue, item)
+            s.wait = SETTLE_SECONDS
+            return
+        elseif r == "stop" then
+            native_mode = "off"
+            log("the fork turned its item natives off; back to the mod's own menu (see vise.log above)")
+            break
+        end
+    end
+    if #s.queue == 0 then
+        log(string.format("wardrobe: %d gloves in (%s), %d failed%s", s.added,
+            if set_native == "section" then "Gloves section" elseif set_native == "like" then "with the watches" else "no list",
+            s.failed, if s.first_error then "; first: " .. (s.first_error :: string) else ""))
+        s.done = true
+        if s.added == 0 and s.failed > 0 then
+            native_mode = "off" -- nothing went in: the gloves menu and keys are better than nothing
+            log("no glove went in the wardrobe; back to the mod's own menu and keys (v1)")
+        end
+    end
+end
+
 -- Main ---------------------------------------------------------------------------------
 
 if not vise.native.available() then
@@ -1806,10 +2118,29 @@ vise.on_tick(function(dt: number)
         if read_save() then
             misses = 0
             check_in = 0
+            setup = nil -- a save was loaded: its wardrobe gets the gloves again
+            wardrobe_dirty = true
         end
         lead = who(ped)
+        if native_mode == "unknown" then
+            if NATIVE_WARDROBE and probe_native_wardrobe() then
+                native_mode = "native"
+                log("VISE NativeUI wardrobe natives found: owned gloves go in Wardrobe > Accessories; no keys")
+            else
+                native_mode = "stock"
+                log(if NATIVE_WARDROBE
+                    then "stock VISE (no NativeUI wardrobe natives): gloves stay in the mod's own menu and keys (v1)"
+                    else "native wardrobe turned off in the settings: v1 menu and keys")
+            end
+        end
+        local native = native_mode == "native"
+        if native then
+            step_wardrobe(dt)
+        end
         do_pending(ped)
-        step_hold(dt, ped)
+        if not native then
+            step_hold(dt, ped)
+        end
 
         -- the list menu
         local event, row = ListMenu.update()
@@ -1880,7 +2211,7 @@ vise.on_tick(function(dt: number)
 
         local setup_pressed = vise.input.just_pressed(SETUP_KEY)
             or (vise.input.pad_is_down(SETUP_HOLD) and vise.input.pad_just_pressed(SETUP_PRESS))
-        if setup_pressed and menu == nil and not ListMenu.is_open() and job == nil then
+        if setup_pressed and not native and menu == nil and not ListMenu.is_open() and job == nil then
             open_menu({ where = "setup", level = "kinds", kinds = {}, page = 1, rows = {} })
         end
 
@@ -1896,6 +2227,9 @@ vise.on_tick(function(dt: number)
         end
         if trying ~= nil then
             return -- a pair on show: leave the lead as they are
+        end
+        if native and not V2_KEEP_ON then
+            return -- v2: the game's wardrobe dresses the lead; no re-dressing
         end
         check_in -= dt
         if check_in > 0 then
