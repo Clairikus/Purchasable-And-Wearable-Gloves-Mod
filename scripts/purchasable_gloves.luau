@@ -373,9 +373,16 @@ end
 local LUCIA_MODEL = string.upper(vise.mm3_64("player_story000_00"))
 local JASON_MODEL = string.upper(vise.mm3_64("player_story000_01"))
 
+-- Offline tests only (vise-mod-test can't fake a 64-bit model hash exactly):
+-- a "dev_lead" of "J" / "L" in the script's storage stands for that lead.
+local DEV_LEAD = vise.storage.get("dev_lead")
+
 -- "J" or "L" for the lead the player is, nil for anyone else.
 local function who(ped: string): string?
     local m = call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped)
+    if DEV_LEAD == "J" or DEV_LEAD == "L" then
+        return DEV_LEAD :: string
+    end
     if type(m) ~= "string" then
         return nil
     end
@@ -723,9 +730,11 @@ end
 
 local learn: { glove: Glove, base: { [string]: boolean }, wait: number }? = nil
 
+local job_ended = false -- a dressing ended (v2 reads what is on after it)
 local function finish(j: Job, ok: boolean)
     release(j)
     job = nil
+    job_ended = true
     if ok then
         return
     end
@@ -1976,6 +1985,41 @@ local function list_in_menu(s: Setup, item: number): string
     return "ok"
 end
 
+-- The name the wardrobe shows for a glove item ("Work Gloves 1"): the kind and
+-- number of the first pair with that item, without the colour letter.
+local item_names: { [string]: string } = {}
+for _, g in GLOVES do
+    if item_names[g.item] == nil then
+        item_names[g.item] = KIND_NAMES[g.kind] .. " " .. (string.match(g.num, "%d+") or g.num)
+    end
+end
+
+-- VISE::_ITEM_SET_NAME(item, words): gives a mod item the name the wardrobe
+-- shows. Newer forks only; asked for by name (its hash is not fixed yet), once:
+-- the first failed call turns it off for the session.
+-- TODO: switch to the native's hash and check its signature once the fork has
+-- it (assumed here: item hash as u64, the words as str, returns i32 >= 0 when set).
+local N_SET_NAME = "VISE::_ITEM_SET_NAME"
+local set_name_state = "unknown" -- "unknown", "yes", "no"
+
+local function name_item(item: number)
+    if set_name_state == "no" then
+        return
+    end
+    local words = item_names[string.format("%08X", item)]
+    if words == nil then
+        return
+    end
+    local ok, r = ncall(N_SET_NAME, "u64,str->i32", hex(item), words)
+    if not ok then
+        set_name_state = "no"
+        log("no _ITEM_SET_NAME in this VISE (" .. tostring(r) .. "); gloves show without their names")
+    elseif set_name_state == "unknown" then
+        set_name_state = "yes"
+        log(string.format("_ITEM_SET_NAME(%08X, %q) -> %s", item, words, tostring(r)))
+    end
+end
+
 -- Puts one glove in the wardrobe: "ok", "later" (try again in a while) or
 -- "stop" (the fork turned its item natives off).
 local function put_in_wardrobe(s: Setup, item: number): string
@@ -1990,6 +2034,7 @@ local function put_in_wardrobe(s: Setup, item: number): string
         fail("info add -> " .. tostring(r))
         return "ok"
     end
+    name_item(item)
     if s.set_tries <= SET_TRIES then
         local listed = list_in_menu(s, item)
         if listed == "stop" then
@@ -2016,13 +2061,13 @@ local function put_in_wardrobe(s: Setup, item: number): string
 end
 -- Runs every tick in native mode; cheap unless there is work.
 local function step_wardrobe(dt: number)
-    if lead ~= wardrobe_lead then
-        wardrobe_lead = lead
-        wardrobe_dirty = true
-    end
     local who = lead
     if who == nil then
-        return
+        return -- not a lead for now (a cutscene, a ped swap): keep what was done
+    end
+    if who ~= wardrobe_lead then
+        wardrobe_lead = who
+        wardrobe_dirty = true
     end
     if wardrobe_dirty then
         wardrobe_dirty = false
@@ -2081,6 +2126,160 @@ local function step_wardrobe(dt: number)
     end
 end
 
+-- Wearing gloves picked in the game's wardrobe (v2) ----------------------------------
+-- A glove's wardrobe item is cloned from a watch, so when the player picks it
+-- the game dresses the lead with the watch's model (or nothing), not gloves.
+-- A few times a second the mod reads the pieces the lead has on (the same
+-- outfit-collection natives v1 dresses with) and looks at the glove piece:
+--   - a glove piece that just appeared or changed, and that the mod did not put
+--     on itself (the wardrobe's version): the real pair of that item goes on,
+--     the v1 way (the pair's model outfit is loaded, the look rebuilt with it);
+--   - the glove piece gone (taken off in the wardrobe, or an outfit without
+--     gloves): the mod forgets the pair; the game's wardrobe decides.
+-- When the game dresses the lead with its glove item again (leaving the
+-- wardrobe, after a cutscene) the piece changes again and the pair goes back on.
+-- Pairs put on in a row too often back off for a while, like v1.
+
+local V2_POLL_SECONDS = 0.4 -- how often the lead's pieces are read (only while gloves may be on)
+local V2_BURST = 3 -- dressings within V2_BURST_SECONDS ...
+local V2_BURST_SECONDS = 20
+local V2_REST_SECONDS = 20 -- ... then this long without dressing
+
+type V2Wear = { poll: number, last: string?, after_job: boolean, times: { number }, rest: number, clock: number,
+    known: boolean }
+local v2: V2Wear = { poll = 0, last = nil, after_job = false, times = {}, rest = 0, clock = 0, known = false }
+
+-- The glove piece the lead has on ("0X" .. 16 hex digits), nil for none, false
+-- when it can't be read.
+local function glove_piece_on(ped: string): string | boolean | nil
+    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(c) ~= "number" then
+        return false
+    end
+    local ok = call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
+    local list = if ok == true then pieces_of(c) else {}
+    call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
+    if ok ~= true or #list == 0 then
+        return false
+    end
+    for _, piece in list do
+        if is_glove(piece) then
+            return piece
+        end
+    end
+    return nil
+end
+
+-- The pair to put on for a glove item (8 hex digits): the one worn if it is
+-- that item, else an owned pair of it that fits, else any pair of it that fits.
+local function pair_for_item(item: string, who: string): Glove?
+    local cur = worn[who]
+    if cur ~= nil and by_key[cur] ~= nil and by_key[cur].item == item then
+        return by_key[cur]
+    end
+    local any: Glove? = nil
+    for _, g in GLOVES do
+        if g.item == item and fits_lead(g) then
+            if owned[g.key :: string] then
+                return g
+            end
+            any = any or g
+        end
+    end
+    return any
+end
+
+local function step_v2_wear(dt: number, ped: string)
+    v2.clock += dt
+    if job_ended then
+        -- a dressing by the mod finished: what is on next is the mod's own
+        job_ended = false
+        v2.after_job = true
+        v2.poll = 0
+    end
+    if v2.rest > 0 then
+        v2.rest -= dt
+        return
+    end
+    v2.poll -= dt
+    if v2.poll > 0 then
+        return
+    end
+    v2.poll = V2_POLL_SECONDS
+    local who = lead :: string
+    if next(owned) == nil and worn[who] == nil and not TEST_FREE_GLOVE then
+        return -- no gloves in this save: nothing to read
+    end
+    local piece = glove_piece_on(ped)
+    if piece == false then
+        return
+    end
+    local now = piece :: string?
+    if v2.after_job then
+        -- the mod just dressed the lead: this is the real pair, nothing to do
+        v2.after_job = false
+        v2.last, v2.known = now, true
+        if now ~= nil then
+            local key = glove_key_of(now)
+            if by_key[key] ~= nil and worn[who] ~= key then
+                worn[who] = key
+                save()
+            end
+        end
+        return
+    end
+    if not v2.known then
+        -- the first look this session (or after a load): take it as it is
+        v2.last, v2.known = now, true
+        local key = if now ~= nil then glove_key_of(now) else nil
+        if now ~= nil and by_key[key :: string] == nil then
+            v2.last = nil -- the wardrobe's version of a pair: dress it below
+        else
+            return
+        end
+    end
+    if now == v2.last then
+        return
+    end
+    if now == nil then
+        -- taken off in the wardrobe, or an outfit without gloves
+        v2.last = nil
+        if worn[who] ~= nil then
+            log("gloves off (wardrobe)")
+            worn[who] = nil
+            save()
+        end
+        return
+    end
+    -- a new glove piece the mod didn't put on: the real pair of that item goes on
+    local g = pair_for_item(string.sub(now :: string, -8), who)
+    if g == nil then
+        v2.last = now -- no pair of this item for this lead: leave it
+        return
+    end
+    if call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true then
+        return -- not in a vehicle (as v1); v2.last unchanged, so it goes on after
+    end
+    local t = v2.times
+    while #t > 0 and v2.clock - t[1] > V2_BURST_SECONDS do
+        table.remove(t, 1)
+    end
+    if #t >= V2_BURST then
+        table.clear(t)
+        v2.rest = V2_REST_SECONDS
+        log(string.format("%s keep coming off (on now: %s); waiting %ds", tostring(g.name), now :: string, V2_REST_SECONDS))
+        return
+    end
+    table.insert(t, v2.clock)
+    v2.last = now
+    if worn[who] ~= g.key then
+        log(string.format("wardrobe picked %s (%s): putting the pair on", tostring(g.name), now :: string))
+    end
+    worn[who] = g.key
+    save()
+    start_job(g)
+end
+
 -- Main ---------------------------------------------------------------------------------
 
 if not vise.native.available() then
@@ -2102,6 +2301,7 @@ end)
 log(string.format("loaded; %d gloves, %d known stores, %d pinned spots", #GLOVES, #STORES, #spots))
 
 local check_in = 0
+local last_tick_error: string? = nil
 
 vise.on_tick(function(dt: number)
     UI.tick(dt)
@@ -2120,6 +2320,7 @@ vise.on_tick(function(dt: number)
             check_in = 0
             setup = nil -- a save was loaded: its wardrobe gets the gloves again
             wardrobe_dirty = true
+            v2.known, v2.last, v2.rest = false, nil, 0
         end
         lead = who(ped)
         if native_mode == "unknown" then
@@ -2229,7 +2430,9 @@ vise.on_tick(function(dt: number)
             return -- a pair on show: leave the lead as they are
         end
         if native and not V2_KEEP_ON then
-            return -- v2: the game's wardrobe dresses the lead; no re-dressing
+            -- v2: the game's wardrobe picks the gloves; the mod puts the real pair on
+            step_v2_wear(dt, ped)
+            return
         end
         check_in -= dt
         if check_in > 0 then
@@ -2292,10 +2495,15 @@ vise.on_tick(function(dt: number)
         end
     end)
     if not ok then
-        log("tick: " .. tostring(err))
+        local text = tostring(err)
+        if text ~= last_tick_error then -- the same error every tick is logged once
+            last_tick_error = text
+            log("tick: " .. text)
+        end
         if job ~= nil then
             pcall(release, job)
             job = nil
+            job_ended = true
         end
     end
 end)

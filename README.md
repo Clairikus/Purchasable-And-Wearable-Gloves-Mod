@@ -24,7 +24,15 @@ or buying a pair), the mod asks the fork to give each owned glove an item record
 watch you own, to add a Gloves section under Accessories (or, on an older fork, to list the
 gloves next to the watches), and to add the glove to your wardrobe. A pair only goes in the
 wardrobe of the lead it fits. One line in `vise.log` says how it went:
-`purchasable_gloves: wardrobe: N gloves in (Gloves section), 0 failed`.
+`purchasable_gloves: wardrobe: N gloves in (Gloves section), 0 failed`. On a fork that has
+`VISE::_ITEM_SET_NAME`, each glove also gets its name in the wardrobe ("Work Gloves 1").
+
+Wearing: the glove's wardrobe item is copied from a watch, so on its own the game would dress
+your character with the watch's model. A few times a second (only while you own gloves) the
+mod reads the pieces your character has on; when a glove piece turns up that the mod didn't
+put on, it puts the real pair of that glove on, the version 1 way, and when the glove piece
+goes (taken off in the wardrobe) it forgets the pair. If the game keeps taking a pair off
+straight away, the mod waits 20 seconds before trying again.
 
 On stock VISE (0.8.0 or older), or if the fork's natives fail, the mod says so once in
 `vise.log` and works exactly like version 1 (its own menu and the hold button).
