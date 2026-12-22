@@ -2046,6 +2046,7 @@ local N_SLOT_OF = "0x5649534557534C54" -- VISE::_WARDROBE_SLOT_OF u64->u32
 local N_GRANT = "0x5649534557475254" -- VISE::_WARDROBE_GRANT   u64,u64,u64->i32
 local N_GRANT_V = "0x5649534557475256" -- VISE::_WARDROBE_GRANT_V u64,u64,u64,u64->i32 (+ the glove's variant)
 local N_PRELOAD = "0x5649534549505245" -- VISE::_ITEM_INFO_PRELOAD u64,u64->i32 (item, template)
+local N_OWN_KIT = "0x56495345494B4954" -- VISE::_ITEM_OWN_KIT    u64->i32 (newer VISE only)
 local N_SET_SECTION = "0x5649534553414453" -- VISE::_ITEM_SET_ADD_SECTION u64,u64,u64,u64->i32 (parent, key, template node, item)
 local N_SET_LIKE = "0x564953455341444C" -- VISE::_ITEM_SET_ADD_LIKE u64,u64->i32 (item, template)
 local ACCESSORIES_KEY = 0x022D877B -- Wardrobe > Accessories
@@ -2223,6 +2224,23 @@ local function fail(s: Setup, item: number, what: string)
     end
 end
 
+-- A glove's kit loads with its outfit, after the item is added. Newer VISE gives
+-- the item the watch's kit until told that it has its own; older VISE always
+-- uses the item's own and has no such native.
+local own_kit_ok = true
+local function own_kit(item: number)
+    if not own_kit_ok then
+        return
+    end
+    local ok, r = ncall(N_OWN_KIT, "u64->i32", hex(item))
+    if not ok then
+        own_kit_ok = false
+        log("no _ITEM_OWN_KIT in this VISE")
+    elseif r == -1 then
+        log(string.format("%08X: _ITEM_OWN_KIT not ready", item))
+    end
+end
+
 -- One call of the current step. Returns "next" (go on), "later" (try again in
 -- a while) or "stop" (the fork turned its item natives off).
 local function setup_call(s: Setup, item: number): string
@@ -2240,6 +2258,9 @@ local function setup_call(s: Setup, item: number): string
             elseif rp == 1 then
                 preloaded[item] = s.template
             end
+        end
+        if ok and r == 1 then
+            own_kit(item) -- after the preload line, which keeps the answer
         end
     elseif s.step == "name" then
         local words = item_names[string.format("%08X", item)]
@@ -2687,6 +2708,7 @@ local function step_store_reg()
             local ok, v = ncall(N_INFO_ADD, "u64,u64->i32", hex(item), hex(r.template))
             if ok and v == 1 then
                 r.first = r.first or item
+                own_kit(item)
             else
                 r.failed += 1
                 table.remove(r.items, r.at)
