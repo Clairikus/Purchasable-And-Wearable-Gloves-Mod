@@ -2,7 +2,7 @@
 -- purchasable_gloves.luau
 -- Buy gloves in clothing stores and wear them from your wardrobe.
 --
--- In a clothing store, the game's own "Y" prompt shows BROWSE GLOVES. Press it
+-- In a clothing store, the game's own "Y" prompt shows BUY GLOVES. Press it
 -- and the game's list menu opens with the gloves that store sells: pick a kind,
 -- then a pair. Buying takes the price from your wallet and puts them on. At a
 -- wardrobe, CHANGE GLOVES lists the gloves you own, plus Take Off Gloves.
@@ -32,8 +32,15 @@
 --   When the fork's item natives are there, every pair you own is put into the
 --   game's wardrobe under Accessories (in a Gloves section when the fork can
 --   make one), so you pick gloves in the wardrobe like any other piece. Then
---   there are no keys: no hold button, no End setup list, no CHANGE GLOVES
---   prompt. Buying still happens at the store counter (BROWSE GLOVES).
+--   there is no End setup list and no CHANGE GLOVES prompt. The hold button
+--   (K / d-pad left) still takes the gloves off and puts the same pair back on.
+--   With the fork's store natives, BUY GLOVES at the counter opens the game's
+--   own store menu right there with a Gloves list (names, prices, try-on, buy):
+--   the nearest rack is "used" and only its list shows the gloves. If no rack
+--   is registered near the counter, every rack in the store shows the gloves
+--   for a while instead; see "The game's own store menu" below. Without them the counter
+--   opens the mod's own list as before. Another store menu can record a
+--   purchase with the "purchasable_gloves:purchase" event (see record_purchase).
 --   On stock VISE (0.8.0 and older) the mod works as in v1 and says so once in
 --   vise.log. See "Native wardrobe (v2)" below for how the items are made.
 
@@ -51,6 +58,7 @@ local GIVE_UP_SECONDS = 15 -- a dressing that takes longer is dropped
 local PAGE_SIZE = 9 -- pairs per page of the list (the game's list takes 12 rows)
 local HATS_AHEAD = 0.7 -- Gloves Next To Hats: metres in front of the player ...
 local HATS_UP = -0.1 -- ... and up from the player's middle (about table height)
+local HOLD_ENABLED = false -- the hold to take gloves off / put them back on (off: outfits decide)
 local HOLD_KEY = "K" -- hold on the keyboard to take gloves off / put them back on
 local HOLD_PAD = "DPAD_LEFT" -- the same on a controller
 local HOLD_SECONDS = 1.0 -- how long the ring takes to fill
@@ -69,9 +77,10 @@ local TEST_FREE_GLOVE = false -- dev/test: put one pair in the wardrobe for free
 -- "stock" without them (v1 behaviour), "off" after a native failed hard.
 local native_mode = "unknown"
 local wardrobe_dirty = true -- owned gloves to (re)put in the game's wardrobe
+local extra_items: { number } = {} -- v2: gloves bought since the last wardrobe setup (only these go in)
 
 -- The words. The game shows list rows and prompts in capitals.
-local STORE_PROMPT = "BROWSE GLOVES"
+local STORE_PROMPT = "BUY GLOVES"
 local WARDROBE_PROMPT = "CHANGE GLOVES"
 local TAKE_OFF = "Take Off Gloves"
 local MORE = "More"
@@ -362,6 +371,11 @@ local function notify(text: string)
     pcall(UI.notify, text)
 end
 
+-- A short notice that goes away by itself (the store opens right after).
+local function notify_brief(text: string)
+    pcall(UI.notify, text, { seconds = 1.5 })
+end
+
 local function player(): string?
     local p = call("PLAYER::PLAYER_PED_ID", "->h")
     if type(p) == "string" and vise.native.handle_valid(p) then
@@ -487,7 +501,52 @@ local function decode(payload: string?)
     end
 end
 
+-- Bought gloves are also kept in .data, so a load (a checkpoint, an older
+-- save without the mod's data) never loses them: the owned list is the union.
+local function mirror_owned()
+    local keys: { string } = {}
+    for k in pairs(owned) do
+        table.insert(keys, k)
+    end
+    if #keys == 0 then
+        return
+    end
+    local stored = vise.storage.get("owned_mirror")
+    local have: { [string]: boolean } = {}
+    if type(stored) == "string" then
+        for k in string.gmatch(stored, "[^,]+") do
+            have[k] = true
+        end
+    end
+    local changed = false
+    for _, k in keys do
+        if not have[k] then
+            have[k], changed = true, true
+        end
+    end
+    if changed then
+        local all: { string } = {}
+        for k in pairs(have) do
+            table.insert(all, k)
+        end
+        table.sort(all)
+        vise.storage.set("owned_mirror", table.concat(all, ","))
+    end
+end
+
+local function merge_mirror()
+    local stored = vise.storage.get("owned_mirror")
+    if type(stored) == "string" then
+        for k in string.gmatch(stored, "[^,]+") do
+            if by_key[k] then
+                owned[k] = true
+            end
+        end
+    end
+end
+
 local function save()
+    mirror_owned()
     local payload = encode()
     if use_story_save then
         local ok, done = pcall(vise.gameui.save_set, SAVE_NAME, save_gen, payload)
@@ -510,6 +569,7 @@ local function read_save(): boolean
         log("story saves unavailable; keeping gloves in .data")
         local v = vise.storage.get("owned_and_worn")
         decode(if type(v) == "string" then v else nil)
+        merge_mirror()
         return true
     end
     if gen == save_gen then
@@ -517,6 +577,7 @@ local function read_save(): boolean
     end
     save_gen = gen
     decode(if type(payload) == "string" then payload else nil)
+    merge_mirror()
     return true
 end
 
@@ -1022,18 +1083,91 @@ local function open_place(where: string, tier: string?)
     open_menu({ where = where, tier = tier, level = "kinds", kinds = kinds, page = 1, rows = {} })
 end
 
+-- v2: the game's own outfits hold the gloves (a wardrobe outfit stores the
+-- kits on the lead), so a pair the mod puts on or takes off also goes in or
+-- out of the lead's active PersChar outfit. Without that, the game's re-dress
+-- from that outfit (leaving the wardrobe, after a cutscene) undoes the hold
+-- button. The calls are the ones the game's own scripts make on that outfit
+-- (decompiled gamemodes: _REMOVE_OUTFIT_COLLECTION_ITEM(
+-- _GET_HANDLE_OF_PERSCHAR_OUTFIT(char, _GET_ACTIVE_PERSCHAR_OUTFIT_HASH(char,
+-- false)), kit) and _INSERT_OUTFIT_COLLECTION_ITEM(handle, piece)); the
+-- character hash is _GET_PLAYER_CHARACTER_HASH(GET_PLAYER_INDEX()).
+local function active_outfit(): number?
+    local idx = call("PLAYER::GET_PLAYER_INDEX", "->i32")
+    if type(idx) ~= "number" then
+        return nil
+    end
+    local char = call("PLAYER::_GET_PLAYER_CHARACTER_HASH", "i32->u32", idx)
+    if type(char) ~= "number" or char == 0 then
+        return nil
+    end
+    local slot = call("PERSCHAR::_GET_ACTIVE_PERSCHAR_OUTFIT_HASH", "u32,b->u32", char, false)
+    if type(slot) ~= "number" or slot == 0 then
+        return nil
+    end
+    local h = call("PERSCHAR::_GET_HANDLE_OF_PERSCHAR_OUTFIT", "u32,u32->i32", char, slot)
+    if type(h) ~= "number" or h == 0 or h == -1 then
+        return nil
+    end
+    return h
+end
+
+-- old: the pair key taken off (nil: none); new: the pair put on (nil: none).
+local function outfit_gloves(old: string?, new: Glove?)
+    if native_mode ~= "native" or (old == nil and new == nil) then
+        return
+    end
+    local h = active_outfit()
+    if h == nil then
+        return
+    end
+    local gone: { [string]: boolean } = {}
+    local function remove(kit: string)
+        if not gone[kit] then
+            gone[kit] = true
+            call("MISC::_REMOVE_OUTFIT_COLLECTION_ITEM", "i32,u32->b", h, tonumber(kit, 16))
+        end
+    end
+    if old ~= nil then
+        remove(string.sub(old, -8))
+        for piece, key in seen_as do -- the piece the game shows that pair as
+            if key == old then
+                remove(string.sub(piece, -8))
+            end
+        end
+    end
+    if new ~= nil then
+        remove(new.item :: string) -- another variant of the same kit
+        local took = call("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", h, "0x" .. (new.key :: string))
+        if took ~= true then
+            log("the active outfit did not take " .. tostring(new.name))
+        end
+    end
+end
+
 -- Puts a pair on (nil: off) and keeps it with the outfit on now. just_now: the
 -- hold button, which takes the outfit's gloves off or puts them back on
--- without changing what the outfit keeps.
+-- without changing what the outfit keeps (v1). In v2 the game's outfits keep
+-- the gloves: the mod's own per-outfit memory is off and the pair goes in or
+-- out of the active outfit instead.
 local function wear(g: Glove?, just_now: boolean?)
     if lead == nil then
         return
     end
     local who = lead :: string
     trying = nil -- bought or chosen: no longer just on show
+    local old = worn[who]
+    if g ~= nil then
+        last_pair[who] = g.key :: string -- the pair the hold button puts back on
+    elseif worn[who] ~= nil then
+        last_pair[who] = worn[who]
+    end
     worn[who] = if g then g.key else nil
+    if native_mode == "native" then
+        outfit_gloves(old, g)
+    end
     local sig = last_look[who]
-    if sig ~= nil and not just_now then
+    if sig ~= nil and not just_now and native_mode ~= "native" then
         local n = 0
         for _ in pairs(looks[who]) do
             n += 1
@@ -1097,7 +1231,9 @@ local function pick(m: Menu, row: number)
             return
         end
         owned[key] = true
-        wardrobe_dirty = true -- v2: into the game's wardrobe too
+        if native_mode == "native" then
+            table.insert(extra_items, tonumber(g.item, 16) :: number) -- v2: into the game's wardrobe too
+        end
         log(string.format("bought %s for $%d", g.name :: string, price))
     end
     wear(g)
@@ -1497,6 +1633,78 @@ local function look_for_counter(store_name: string, ped: string, px: number, py:
     end
 end
 
+-- Trouble in a store: like the game's own clothes, no gloves for sale at the
+-- counter after the player robs the cashier or causes a disturbance there.
+-- Seen through plain checks that don't depend on the game build: a wanted
+-- level, shooting inside, or one of the store's staff dead, fleeing or hurt by
+-- the player. The store stays closed to the player for CLOSED_SECONDS after the
+-- trouble ends (and while any wanted level lasts).
+local CLOSED_SECONDS = 300
+local TROUBLE_CHECK = 0.25
+local trouble_clock = 0
+local trouble_check = 0
+local closed_until: { [string]: number } = {}
+
+local function store_closed(name: string): boolean
+    local t = closed_until[name]
+    return t ~= nil and trouble_clock < t
+end
+
+local function close_store(name: string, why: string)
+    if not store_closed(name) then
+        log(string.format("%s won't serve the player for now: %s", name, why))
+    end
+    closed_until[name] = trouble_clock + CLOSED_SECONDS
+end
+
+local function staff_trouble(name: string, ped: string): string?
+    local search = searches[name]
+    if search == nil then
+        return nil
+    end
+    for h in search.keepers do
+        if vise.native.handle_valid(h) then
+            if call("ENTITY::IS_ENTITY_DEAD", "h->b", h) == true then
+                return "staff down"
+            elseif call("PED::IS_PED_FLEEING", "h->b", h) == true then
+                return "staff fleeing"
+            elseif call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, ped, true, true) == true then
+                return "staff hurt by the player"
+            end
+        end
+    end
+    return nil
+end
+
+local function watch_trouble(dt: number, ped: string)
+    trouble_clock += dt
+    trouble_check -= dt
+    if trouble_check > 0 then
+        return
+    end
+    trouble_check = TROUBLE_CHECK
+    local x, y = position(ped)
+    if x == nil or y == nil then
+        return
+    end
+    local store = nearest_store(x, y, STORE_RADIUS)
+    if store == nil then
+        return
+    end
+    local name = store.name
+    local wanted = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
+    if type(wanted) == "number" and wanted > 0 then
+        close_store(name, "wanted level " .. tostring(wanted))
+    elseif call("PED::IS_PED_SHOOTING", "h->b", ped) == true then
+        close_store(name, "shooting")
+    else
+        local why = staff_trouble(name, ped)
+        if why ~= nil then
+            close_store(name, why)
+        end
+    end
+end
+
 local function find_place(ped: string): Place?
     local x, y, z = position(ped)
     if x == nil or y == nil or z == nil then
@@ -1507,12 +1715,18 @@ local function find_place(ped: string): Place?
             continue -- v2: the game's own wardrobe has the gloves
         end
         if math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2 + (s.z - z) ^ 2) <= SPOT_RADIUS then
+            if s.kind == "store" then
+                local near = nearest_store(s.x, s.y, STORE_RADIUS)
+                if near ~= nil and store_closed(near.name) then
+                    return nil
+                end
+            end
             return { where = s.kind, tier = s.tier, id = "spot" .. i, x = s.x, y = s.y, z = s.z }
         end
     end
     local store = nearest_store(x, y, STORE_RADIUS)
-    if store == nil then
-        return nil
+    if store == nil or store_closed(store.name) then
+        return nil -- no store here, or trouble there: no gloves for sale
     end
     -- a store with a pinned shelf shows the prompt only at the shelf
     for _, s in spots do
@@ -1751,30 +1965,36 @@ local function step_hold(dt: number, ped: string)
         end
     end
     local held = key_down or pad_down
-
-    -- what a full hold does: off when gloves are on, else the last pair back on
-    local action: any = nil -- true: off; a Glove: put it on
-    hold.label = ""
     local wheel_open = vise.input.is_down(WHEEL_KEY) or vise.input.pad_is_down(WHEEL_PAD)
     if wheel_open then
         hold.armed = false -- let go and press again once the wheel is shut
     end
-    if lead ~= nil and menu == nil and queued == nil and not wheel_open and not ListMenu.is_open() and not UI.busy()
-        and call("PED::IS_PED_ON_FOOT", "h->b", ped) == true then
-        local who = lead :: string
-        -- only the gloves that go with the outfit on now
-        local sig = last_look[who]
-        local mine = if sig ~= nil then looks[who][sig] else nil
-        if worn[who] ~= nil then
-            hold.label, action = "Gloves Off", true
-        elseif mine ~= nil and mine ~= "-" and by_key[mine] ~= nil and owned[mine] and fits_lead(by_key[mine]) then
-            hold.label, action = "Gloves On", by_key[mine]
-        end
-    end
     if not held then
         hold.label = "" -- shows only while the button is held
         hold.armed, hold.progress, hold.held_for = true, 0, 0
-        return
+        return -- nothing else to do on a tick the button is up
+    end
+
+    -- what a full hold does: off when gloves are on, else the last pair back on
+    local action: any = nil -- true: off; a Glove: put it on
+    hold.label = ""
+    if lead ~= nil and menu == nil and queued == nil and job == nil and not wheel_open and not ListMenu.is_open()
+        and not UI.busy() and call("PED::IS_PED_ON_FOOT", "h->b", ped) == true then
+        local who = lead :: string
+        local back: string? = nil
+        if native_mode == "native" then
+            -- v2: the pair last on (picked in the wardrobe, bought, or taken off with the hold)
+            back = last_pair[who]
+        else
+            -- v1: only the gloves that go with the outfit on now
+            local sig = last_look[who]
+            back = if sig ~= nil then looks[who][sig] else nil
+        end
+        if worn[who] ~= nil then
+            hold.label, action = "Gloves Off", true
+        elseif back ~= nil and back ~= "-" and by_key[back] ~= nil and owned[back] and fits_lead(by_key[back]) then
+            hold.label, action = "Gloves On", by_key[back]
+        end
     end
     hold.held_for += dt
     if hold.held_for < HOLD_DELAY then
@@ -1824,6 +2044,8 @@ end
 local N_INFO_ADD = "0x5649534549494144" -- VISE::_ITEM_INFO_ADD    u64,u64->i32
 local N_SLOT_OF = "0x5649534557534C54" -- VISE::_WARDROBE_SLOT_OF u64->u32
 local N_GRANT = "0x5649534557475254" -- VISE::_WARDROBE_GRANT   u64,u64,u64->i32
+local N_GRANT_V = "0x5649534557475256" -- VISE::_WARDROBE_GRANT_V u64,u64,u64,u64->i32 (+ the glove's variant)
+local N_PRELOAD = "0x5649534549505245" -- VISE::_ITEM_INFO_PRELOAD u64,u64->i32 (item, template)
 local N_SET_SECTION = "0x5649534553414453" -- VISE::_ITEM_SET_ADD_SECTION u64,u64,u64,u64->i32 (parent, key, template node, item)
 local N_SET_LIKE = "0x564953455341444C" -- VISE::_ITEM_SET_ADD_LIKE u64,u64->i32 (item, template)
 local ACCESSORIES_KEY = 0x022D877B -- Wardrobe > Accessories
@@ -1856,17 +2078,47 @@ local function ncall(target: string, sig: string, ...: any): (boolean, any)
     return ok, r
 end
 
+-- The game's main memory still free (MB), for the log: the game quits when
+-- none is left. -1 without _GAME_MEMORY in VISE.
+local N_GAME_MEMORY = "0x564953454D454D47" -- VISE::_GAME_MEMORY ->i32 (MB free)
+local memory_ok = true
+local memory_timer = 30
+local function log_memory(where: string)
+    if not memory_ok then
+        return
+    end
+    local ok, mb = ncall(N_GAME_MEMORY, "->i32")
+    if not ok or type(mb) ~= "number" or mb < 0 then
+        memory_ok = false
+        return
+    end
+    log(string.format("game memory: %d MB free (%s)", mb, where))
+end
+
 -- Whether the fork's wardrobe natives exist (asked with a read-only call).
 local function probe_native_wardrobe(): boolean
     local ok = ncall(N_SLOT_OF, "u64->u32", hex(DEFAULT_TEMPLATE))
     return ok
 end
 
-type Setup = { lead: string, queue: { number }, template: number, slot: number, added: number,
-    failed: number, first_error: string?, wait: number, tries: number, set_tries: number, done: boolean }
+-- The work is done in steps, in the order the fork's test (section_test) used
+-- when the Gloves tab first showed in game:
+--   "info"    _ITEM_INFO_ADD(glove, template) for every glove
+--   "name"    _ITEM_SET_NAME(glove, "Work Gloves 1") for every glove
+--   "label"   _TEXT_SET(0x474C4F56, "Gloves"): the tab's label is the text
+--             whose hash is the section key
+--   "section" _ITEM_SET_ADD_SECTION(Accessories, GLOV, Watches, first glove)
+--   "like"    _ITEM_SET_ADD_LIKE(glove, first glove) for the others
+--   "grant"   _WARDROBE_GRANT(glove, watch slot, 1) for every glove
+-- A few calls per tick. A purchase later only runs the new glove through the
+-- steps (the label and section are there already).
+type Setup = { lead: string, items: { number }, template: number, slot: number, step: string, at: number,
+    bad: { [number]: boolean }, added: number, failed: number, first_error: string?, wait: number, tries: number,
+    set_tries: number, done: boolean, quiet: boolean }
 local setup: Setup? = nil
 local set_native = "section" -- "section", then "like", then "none" as the fork turns out to lack them
 local wardrobe_lead: string? = nil
+local in_wardrobe: { [number]: boolean } = {} -- gloves put in the wardrobe of wardrobe_lead since the last load
 
 local function find_template(who: string): (number, number)
     local other = if who == "J" then "L" else "J"
@@ -1881,7 +2133,8 @@ local function find_template(who: string): (number, number)
     return DEFAULT_TEMPLATE, 0
 end
 
-local function start_setup(who: string)
+-- The glove items (one per item hash) the lead owns and that fit them.
+local function owned_items(who: string): { number }
     local items: { number } = {}
     local seen: { [string]: boolean } = {}
     for _, g in GLOVES do
@@ -1896,7 +2149,44 @@ local function start_setup(who: string)
             table.insert(items, t)
         end
     end
-    setup = { lead = who, queue = items, template = 0, slot = 0, added = 0, failed = 0, wait = SETTLE_SECONDS, tries = 0, set_tries = 0, done = false }
+    return items
+end
+
+-- The variant the glove's wardrobe item carries (the save keeps it per item):
+-- the pair on now if it is that item, else the first owned pair of it that
+-- fits the lead, else the first pair of it that fits. 0 = unknown.
+local function grant_variant(item: number, who: string): number
+    local hex8 = string.format("%08X", item)
+    local cur = worn[who]
+    local chosen: string? = nil
+    if cur ~= nil and string.sub(cur, -8) == hex8 then
+        chosen = cur
+    else
+        local any: string? = nil
+        for _, g in GLOVES do
+            if g.item == hex8 and fits_lead(g) then
+                if owned[g.key :: string] then
+                    chosen = g.key
+                    break
+                end
+                any = any or g.key
+            end
+        end
+        chosen = chosen or any
+    end
+    if chosen == nil then
+        return if item == TEST_GLOVES.J or item == TEST_GLOVES.L then 0x44E21C90 else 0
+    end
+    return tonumber(string.sub(chosen :: string, 1, 8), 16) or 0
+end
+
+local grant_v = true -- false once the fork turns out not to have _WARDROBE_GRANT_V
+local preload_ok = true -- false once the fork turns out not to have _ITEM_INFO_PRELOAD
+local preloaded: { [number]: number } = {} -- item -> template listed this session
+
+local function start_setup(who: string, items: { number }, quiet: boolean)
+    setup = { lead = who, items = items, template = 0, slot = 0, step = "info", at = 1, bad = {}, added = 0,
+        failed = 0, wait = SETTLE_SECONDS, tries = 0, set_tries = 0, done = false, quiet = quiet }
 end
 
 -- A glove already in the Gloves section, this game session. The section is
@@ -1904,85 +2194,11 @@ end
 local section_anchor: number? = nil
 local SET_TRIES = 6 -- waits (SETTLE_SECONDS apart) for the game's item sets to load
 
--- Lists the glove in the wardrobe menu: "ok", "later" (the item sets are not
--- loaded yet: -1) or "stop" (a set native faulted: -2, the fork's item natives are off).
-local function list_in_menu(s: Setup, item: number): string
-    local function like(anchor: number): (boolean, number)
-        local ok, r = ncall(N_SET_LIKE, "u64,u64->i32", hex(item), hex(anchor))
-        if not ok then
-            set_native = "none"
-            log("no _ITEM_SET_ADD_LIKE in this VISE (" .. tostring(r) .. "); the wardrobe may not list the gloves")
-            return false, 0
-        end
-        return true, if type(r) == "number" then r else 0
-    end
-    local function section(): (boolean, number)
-        local ok, r = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
-            hex(WATCHES_NODE), hex(item))
-        if not ok then
-            set_native = "like"
-            log("no _ITEM_SET_ADD_SECTION in this VISE (" .. tostring(r) .. "); gloves go next to the watches")
-            return false, 0
-        end
-        return true, if type(r) == "number" then r else 0
-    end
-    if set_native == "section" then
-        local anchor = section_anchor
-        if anchor ~= nil and anchor ~= item then
-            local ok, r = like(anchor)
-            if ok and r ~= 0 then
-                return if r == -2 then "stop" elseif r == -1 then "later" else "ok"
-            end
-            -- 0: no node holds the anchor any more (the sets were reloaded) or the
-            -- glove is listed already; making the section tells which
-        end
-        if set_native == "section" then
-            local ok, r = section()
-            if ok then
-                if r == -2 then
-                    return "stop"
-                elseif r == -1 then
-                    return "later"
-                elseif r >= 1 then
-                    section_anchor = item
-                    vise.storage.set("section_anchor", item)
-                    return "ok"
-                elseif section_anchor == nil then
-                    -- the section is there but this script doesn't know a glove in
-                    -- it (a hot reload): try the gloves it may hold
-                    local tries: { number } = {}
-                    local stored = vise.storage.get("section_anchor")
-                    if type(stored) == "number" then
-                        table.insert(tries, stored)
-                    end
-                    for _, g in GLOVES do
-                        if owned[g.key :: string] then
-                            table.insert(tries, tonumber(g.item, 16) :: number)
-                        end
-                    end
-                    for _, c in tries do
-                        if c ~= item then
-                            local okl, rl = like(c)
-                            if not okl then
-                                break
-                            elseif rl >= 1 then
-                                section_anchor = c
-                                return "ok"
-                            end
-                        end
-                    end
-                end
-                return "ok" -- already listed
-            end
-        end
-    end
-    if set_native == "like" then
-        local ok, r = like(s.template)
-        if ok and (r == -1 or r == -2) then
-            return if r == -2 then "stop" else "later"
-        end
-    end
-    return "ok"
+-- NUL-terminated words for the fork's text natives (the "buf" argument).
+local function words_buf(text: string): buffer
+    local b = buffer.create(#text + 1) -- zero-filled: the last byte is the NUL
+    buffer.writestring(b, 0, text)
+    return b
 end
 
 -- The name the wardrobe shows for a glove item ("Work Gloves 1"): the kind and
@@ -1994,71 +2210,151 @@ for _, g in GLOVES do
     end
 end
 
--- VISE::_ITEM_SET_NAME(item, words): gives a mod item the name the wardrobe
--- shows. Newer forks only; asked for by name (its hash is not fixed yet), once:
--- the first failed call turns it off for the session.
--- TODO: switch to the native's hash and check its signature once the fork has
--- it (assumed here: item hash as u64, the words as str, returns i32 >= 0 when set).
-local N_SET_NAME = "VISE::_ITEM_SET_NAME"
-local set_name_state = "unknown" -- "unknown", "yes", "no"
+local N_SET_NAME = "0x56495345494E414D" -- VISE::_ITEM_SET_NAME u64,buf->i32 (1 = named)
+local N_TEXT_SET = "0x5649534554585354" -- VISE::_TEXT_SET      u64,buf->i32 (1 = set)
+local GLOVES_LABEL = "Gloves" -- the tab's label
+local texts_ok = true -- false once the fork turns out not to offer its text natives
 
-local function name_item(item: number)
-    if set_name_state == "no" then
-        return
-    end
-    local words = item_names[string.format("%08X", item)]
-    if words == nil then
-        return
-    end
-    local ok, r = ncall(N_SET_NAME, "u64,str->i32", hex(item), words)
-    if not ok then
-        set_name_state = "no"
-        log("no _ITEM_SET_NAME in this VISE (" .. tostring(r) .. "); gloves show without their names")
-    elseif set_name_state == "unknown" then
-        set_name_state = "yes"
-        log(string.format("_ITEM_SET_NAME(%08X, %q) -> %s", item, words, tostring(r)))
+local function fail(s: Setup, item: number, what: string)
+    s.failed += 1
+    s.bad[item] = true
+    if s.first_error == nil then
+        s.first_error = string.format("%08X %s", item, what)
     end
 end
 
--- Puts one glove in the wardrobe: "ok", "later" (try again in a while) or
--- "stop" (the fork turned its item natives off).
-local function put_in_wardrobe(s: Setup, item: number): string
-    local function fail(what: string)
-        s.failed += 1
-        if s.first_error == nil then
-            s.first_error = string.format("%08X %s", item, what)
-        end
-    end
-    local ok, r = ncall(N_INFO_ADD, "u64,u64->i32", hex(item), hex(s.template))
-    if not ok or r ~= 1 then
-        fail("info add -> " .. tostring(r))
-        return "ok"
-    end
-    name_item(item)
-    if s.set_tries <= SET_TRIES then
-        local listed = list_in_menu(s, item)
-        if listed == "stop" then
-            return "stop"
-        elseif listed == "later" then
-            s.set_tries += 1
-            if s.set_tries <= SET_TRIES then
-                return "later"
+-- One call of the current step. Returns "next" (go on), "later" (try again in
+-- a while) or "stop" (the fork turned its item natives off).
+local function setup_call(s: Setup, item: number): string
+    if s.step == "info" then
+        local ok, r = ncall(N_INFO_ADD, "u64,u64->i32", hex(item), hex(s.template))
+        if not ok or r ~= 1 then
+            fail(s, item, "info add -> " .. tostring(r))
+        elseif preload_ok and preloaded[item] == nil then
+            -- registered at the next game start before the save loads, so the
+            -- save's copy of the item is kept
+            local okp, rp = ncall(N_PRELOAD, "u64,u64->i32", hex(item), hex(s.template))
+            if not okp then
+                preload_ok = false
+                log("no _ITEM_INFO_PRELOAD in this VISE; gloves are put back in the wardrobe after each load")
+            elseif rp == 1 then
+                preloaded[item] = s.template
             end
-            log("the game's item sets never loaded; gloves go in the wardrobe without a menu entry")
+        end
+    elseif s.step == "name" then
+        local words = item_names[string.format("%08X", item)]
+        if texts_ok and words ~= nil then
+            local ok, r = ncall(N_SET_NAME, "u64,buf->i32", hex(item), words_buf(words))
+            if not ok then
+                texts_ok = false
+                log("no _ITEM_SET_NAME / _TEXT_SET in this VISE (" .. tostring(r) .. "); no glove names, no tab label")
+            elseif r ~= 1 and s.first_error == nil then
+                s.first_error = string.format("%08X name -> %s", item, tostring(r))
+            end
+        end
+    elseif s.step == "like" then
+        local anchor = section_anchor
+        if set_native == "like" then
+            anchor = s.template -- an older fork: next to the watch
+        end
+        if anchor == nil or anchor == item or set_native == "none" then
+            return "next"
+        end
+        local ok, r = ncall(N_SET_LIKE, "u64,u64->i32", hex(item), hex(anchor :: number))
+        if not ok then
+            set_native = "none"
+            log("no _ITEM_SET_ADD_LIKE in this VISE (" .. tostring(r) .. "); the wardrobe may not list the gloves")
+        elseif r == -2 then
+            return "stop"
+        elseif r == -1 then
+            return "later"
+        end
+    elseif s.step == "grant" then
+        local ok, r
+        if grant_v then
+            ok, r = ncall(N_GRANT_V, "u64,u64,u64,u64->i32", hex(item), hex(s.slot), 1,
+                hex(grant_variant(item, s.lead)))
+            if not ok then
+                grant_v = false -- an older fork: the template watch's variant
+                log("no _WARDROBE_GRANT_V in this VISE (" .. tostring(r) .. "); gloves get the watch's variant")
+            end
+        end
+        if not grant_v then
+            ok, r = ncall(N_GRANT, "u64,u64,u64->i32", hex(item), hex(s.slot), 1)
+        end
+        if not ok or type(r) ~= "number" then
+            fail(s, item, "grant failed: " .. tostring(r))
+        elseif r == 0 or r == 1 then
+            s.added += 1
+            in_wardrobe[item] = true
+        else
+            fail(s, item, "grant -> " .. tostring(r))
+            if r == -6 then
+                return "stop" -- the grant faulted
+            end
         end
     end
-    local okg, rg = ncall(N_GRANT, "u64,u64,u64->i32", hex(item), hex(s.slot), 1)
-    if not okg or type(rg) ~= "number" then
-        fail("grant failed: " .. tostring(rg))
-        return "ok"
-    end
-    if rg == 0 or rg == 1 then
-        s.added += 1
-        return "ok"
-    end
-    fail("grant -> " .. tostring(rg))
-    return if rg == -6 then "stop" else "ok" -- -6: the grant faulted
+    return "next"
 end
+
+-- The steps done once per setup (not per glove): the tab label and the section.
+local function setup_once(s: Setup): string
+    if s.step == "label" then
+        if texts_ok then
+            local ok, r = ncall(N_TEXT_SET, "u64,buf->i32", hex(GLOVES_KEY), words_buf(GLOVES_LABEL))
+            if not ok then
+                texts_ok = false
+                log("no _TEXT_SET in this VISE (" .. tostring(r) .. "); the Gloves tab has no label")
+            end
+        end
+        return "next"
+    end
+    -- "section": made with the first glove that went in; 0 = there already
+    if set_native ~= "section" then
+        return "next"
+    end
+    local first: number? = nil
+    for _, item in s.items do
+        if not s.bad[item] then
+            first = item
+            break
+        end
+    end
+    if first == nil then
+        return "next"
+    end
+    local ok, r = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
+        hex(WATCHES_NODE), hex(first :: number))
+    if not ok then
+        set_native = "like"
+        log("no _ITEM_SET_ADD_SECTION in this VISE (" .. tostring(r) .. "); gloves go next to the watches")
+        return "next"
+    end
+    if r == -2 then
+        return "stop"
+    elseif r == -1 then
+        return "later"
+    elseif type(r) == "number" and r >= 1 then
+        section_anchor = first
+        vise.storage.set("section_anchor", first)
+    elseif section_anchor == nil then
+        -- the section is there, but this script doesn't know a glove in it (a
+        -- hot reload): the one the last run made it with
+        local stored = vise.storage.get("section_anchor")
+        section_anchor = if type(stored) == "number" then stored else first
+    end
+    return "next"
+end
+
+local STEPS = { "info", "name", "label", "section", "like", "grant" }
+local NEXT_STEP: { [string]: string } = {}
+for i = 1, #STEPS - 1 do
+    NEXT_STEP[STEPS[i]] = STEPS[i + 1]
+end
+
+local CHECK_SECONDS = 3 -- how often a finished setup checks the gloves are still in the wardrobe
+local check_timer = CHECK_SECONDS
+
 -- Runs every tick in native mode; cheap unless there is work.
 local function step_wardrobe(dt: number)
     local who = lead
@@ -2066,21 +2362,56 @@ local function step_wardrobe(dt: number)
         return -- not a lead for now (a cutscene, a ped swap): keep what was done
     end
     if who ~= wardrobe_lead then
+        -- another lead (or the first look): all of their gloves
         wardrobe_lead = who
         wardrobe_dirty = true
     end
     if wardrobe_dirty then
         wardrobe_dirty = false
+        table.clear(extra_items)
+        table.clear(in_wardrobe)
+        start_setup(who :: string, owned_items(who :: string), false)
+    elseif #extra_items > 0 and (setup == nil or (setup :: Setup).done) then
+        -- a purchase: only the new gloves, with the template found before
         local was = setup
-        start_setup(who :: string)
-        if was ~= nil and was.lead == who and was.template ~= 0 and setup ~= nil then
-            -- a purchase while set up: no need to wait or look for the watch again
+        local items: { number } = {}
+        for _, item in extra_items do
+            if not in_wardrobe[item] then
+                table.insert(items, item)
+            end
+        end
+        table.clear(extra_items)
+        if #items > 0 then
+            start_setup(who :: string, items, true)
             local s = setup :: Setup
-            s.template, s.slot, s.wait = was.template, was.slot, 0
+            if was ~= nil and was.lead == who and was.template ~= 0 then
+                s.template, s.slot, s.wait = was.template, was.slot, 0
+            end
         end
     end
     local s = setup
-    if s == nil or s.done then
+    if s ~= nil and s.done then
+        -- a checkpoint or save load rebuilds the wardrobe from the save and drops
+        -- gloves granted since: look now and then, and put them all back
+        check_timer -= dt
+        if check_timer <= 0 then
+            check_timer = CHECK_SECONDS
+            local probe: number? = nil
+            for item in in_wardrobe do
+                probe = item
+                break
+            end
+            if probe ~= nil then
+                local ok, has = pcall(vise.wardrobe.has, probe :: number)
+                if ok and has == false then
+                    log("gloves left the wardrobe (a load or checkpoint): putting them back")
+                    wardrobe_dirty = true
+                end
+            end
+        end
+        return
+    end
+    if s == nil then
         return
     end
     if s.wait > 0 then
@@ -2088,6 +2419,10 @@ local function step_wardrobe(dt: number)
         return
     end
     if s.template == 0 then
+        if #s.items == 0 then
+            s.done = true -- nothing owned: nothing to do (the next purchase starts a setup)
+            return
+        end
         local t, slot = find_template(s.lead)
         if slot == 0 and s.tries < TEMPLATE_TRIES then
             s.tries += 1
@@ -2096,32 +2431,657 @@ local function step_wardrobe(dt: number)
         end
         s.template, s.slot = t, if slot ~= 0 then slot else WATCHES_SLOT
         log(string.format("wardrobe template %08X slot %08X%s; %d gloves to add", s.template, s.slot,
-            if slot == 0 then " (no owned watch found: defaults)" else "", #s.queue))
+            if slot == 0 then " (no owned watch found: defaults)" else "", #s.items))
     end
-    for _ = 1, PER_TICK do
-        local item = table.remove(s.queue)
-        if item == nil then
-            break
+    local budget = PER_TICK
+    while budget > 0 and not s.done do
+        local r: string
+        if s.step == "label" or s.step == "section" then
+            r = setup_once(s)
+            budget -= 1
+            if r == "next" then
+                s.step, s.at = NEXT_STEP[s.step], 1
+            end
+        else
+            local item = s.items[s.at]
+            if item == nil then
+                local nxt = NEXT_STEP[s.step]
+                if nxt == nil then
+                    s.done = true
+                    break
+                end
+                s.step, s.at = nxt, 1
+                continue
+            end
+            if s.bad[item] then
+                s.at += 1
+                continue
+            end
+            r = setup_call(s, item)
+            budget -= 1
+            if r == "next" then
+                s.at += 1
+            end
         end
-        local r = put_in_wardrobe(s, item)
         if r == "later" then
-            table.insert(s.queue, item)
-            s.wait = SETTLE_SECONDS
+            s.set_tries += 1
+            if s.set_tries > SET_TRIES then
+                log("the game's item sets never loaded; gloves go in the wardrobe without a menu entry")
+                set_native = "none"
+            else
+                s.wait = SETTLE_SECONDS
+            end
             return
         elseif r == "stop" then
             native_mode = "off"
             log("the fork turned its item natives off; back to the mod's own menu (see vise.log above)")
-            break
+            s.done = true
+            return
         end
     end
-    if #s.queue == 0 then
+    if s.done then
+        log_memory("wardrobe set up")
+    end
+    if s.done and not (s.quiet and s.failed == 0) then
         log(string.format("wardrobe: %d gloves in (%s), %d failed%s", s.added,
             if set_native == "section" then "Gloves section" elseif set_native == "like" then "with the watches" else "no list",
             s.failed, if s.first_error then "; first: " .. (s.first_error :: string) else ""))
-        s.done = true
-        if s.added == 0 and s.failed > 0 then
+        if s.added == 0 and s.failed > 0 and not s.quiet then
             native_mode = "off" -- nothing went in: the gloves menu and keys are better than nothing
             log("no glove went in the wardrobe; back to the mod's own menu and keys (v1)")
+        end
+    end
+end
+
+-- Native store integration point ---------------------------------------------------------
+-- record_purchase(key, wear_now): what any purchase does, whoever sells the
+-- pair (the mod's counter menu, or the game's own store menu through the
+-- fork). Marks the pair owned, keeps it in the story save, and (v2) puts its
+-- item in the lead's wardrobe on a later tick (only the new glove). Returns
+-- the pair, or nil for an unknown key. The caller has already taken the money.
+--
+-- Other scripts (the native store) call it through an event, so they need no
+-- reference to this script:
+--   vise.events.emit("purchasable_gloves:purchase", { key = "44E21C9020F4D4A8", wear = true })
+-- key: variant .. item (16 hex digits, as in docs/gloves-list.md), or
+-- { item = "20F4D4A8" } for the item alone (the first pair of it that fits
+-- the lead). The mod answers with
+--   "purchasable_gloves:purchased" { key = ..., ok = true / false }
+-- on the tick it is done (natives only run in a tick, so the event is queued).
+local function record_purchase(key: string, wear_now: boolean?): Glove?
+    local g = by_key[key]
+    if g == nil then
+        return nil
+    end
+    if not owned[key] then
+        owned[key] = true
+        local item = tonumber(g.item, 16) :: number
+        if native_mode == "native" then
+            table.insert(extra_items, item)
+        end
+        log(string.format("bought %s", g.name :: string))
+    end
+    if wear_now then
+        wear(g)
+    else
+        save()
+    end
+    return g
+end
+
+local store_purchases: { { key: string?, item: string?, wear: boolean } } = {}
+vise.events.on("purchasable_gloves:purchase", function(payload: any)
+    if type(payload) ~= "table" or #store_purchases >= 16 then
+        return
+    end
+    local key = if type(payload.key) == "string" then string.upper(payload.key) else nil
+    local item = if type(payload.item) == "string" then string.upper(payload.item) else nil
+    if key == nil and item == nil then
+        return
+    end
+    table.insert(store_purchases, { key = key, item = item, wear = payload.wear == true })
+end)
+
+local function do_store_purchases()
+    while #store_purchases > 0 do
+        local p = table.remove(store_purchases, 1) :: { key: string?, item: string?, wear: boolean }
+        local key = p.key
+        if key == nil and p.item ~= nil then
+            for _, g in GLOVES do
+                if g.item == p.item and fits_lead(g) then
+                    key = g.key
+                    break
+                end
+            end
+        end
+        local g = if key ~= nil then record_purchase(key :: string, p.wear) else nil
+        vise.events.emit("purchasable_gloves:purchased", { key = key, ok = g ~= nil })
+    end
+end
+
+-- The game's own store menu (v2, fork natives) --------------------------------------------
+-- When the player walks into a clothing store, every glove that fits the lead is
+-- put on sale in the game's own store data: an item record (_ITEM_INFO_ADD, as
+-- for the wardrobe), its name, a "Gloves" list under the store root
+-- (_ITEM_SET_ADD_SECTION + _ITEM_SET_ADD_TO_NODE) and a cash price
+-- (_STORE_ITEM_ADD, the mod's price). BUY GLOVES then calls
+-- VISE::_STORE_OPEN_SECTION (the Gloves list copied into the rack lists) and
+-- VISE::_STORE_COUNTER_OPEN, which sends the nearest registered rack its own
+-- "used" script event (as the game's gun shop tutorial does) so the game's menu
+-- opens at once, and narrows the copies to that one rack's list. When that
+-- fails, every rack in the store opens the Gloves list for a while (names,
+-- prices, try-on on the hands, buy) in the game's own menu. A pair the
+-- game's store sells lands in the wardrobe; the mod sees it there
+-- (vise.wardrobe.has) and records the purchase like its own. Without these
+-- natives (or if they fail) BUY GLOVES opens the mod's own list as before.
+
+local N_STORE_ADD = "0x5649534553544941" -- VISE::_STORE_ITEM_ADD u64,u64,u64->i32 (item, dollars, template)
+local N_STORE_INFO = "0x5649534553544946" -- VISE::_STORE_ITEM_INFO u64->i32 (read-only; the probe)
+local N_ADD_TO_NODE = "0x564953455341544E" -- VISE::_ITEM_SET_ADD_TO_NODE u64,u64->i32 (node key, item)
+local N_STORE_OPEN = "0x564953454F50534E" -- VISE::_STORE_OPEN_SECTION u64,u64->i32 (section key, seconds)
+local STORE_ROOT_KEY = 0x44C6B5A1 -- root of the clothing store item sets (men 0x39C5D33F, women 0x9D28EA9C)
+local STORE_GLOVES_KEY = 0x474C5354 -- "GLST": the Gloves list under the store root (not the wardrobe's GLOV)
+local STORE_WATCHES_NODE = 0xD5605A54 -- the store's Watches list, copied for Gloves
+local STORE_OPEN_SECONDS = 15 -- how long the counter menu's list shows gloves after BUY GLOVES (stretched while in the menu)
+local STORE_LEAVE_METRES = 35 -- walking this far from where BUY GLOVES was pressed ends it
+local STORE_BOUGHT_SECONDS = 1 -- how often the wardrobe is checked for a glove the store sold
+-- At the counter (fork counter natives): the shop script registers each rack while the
+-- player is near it; _STORE_RACKS_WATCH records them, _STORE_COUNTER_OPEN sends the nearest
+-- rack its own "used" event so the game's store menu opens here on the Gloves list.
+local N_RACKS_WATCH = "0x56495345524B5754" -- VISE::_STORE_RACKS_WATCH ->i32 (racks registered now, -1 off)
+local N_STORE_SHOW = "0x5649534553545348" -- VISE::_STORE_ITEM_SHOW u64,u64->i32 (item, on); newer forks only
+local N_COUNTER_OPEN = "0x56495345434E5452" -- VISE::_STORE_COUNTER_OPEN f32,f32,f32,f32->i32 (x, y, z, reach)
+local COUNTER_REACH = 15 -- metres from the BUY GLOVES spot to the rack whose menu is used
+
+-- "unknown", "native" (the store natives answer) or "none"
+local store_mode = "unknown"
+type StoreReg = { lead: string, items: { number }, price: { [number]: number }, template: number,
+    step: string, at: number, first: number?, done: boolean, failed: number, sold: number }
+local store_reg: StoreReg? = nil
+local store_open: { x: number, y: number, z: number, lead: string }? = nil
+local buy_diag_wardrobe: () -> ()
+local store_open_wanted = false -- pressed before the gloves were on sale: open when they are
+local racks_watch = "unknown" -- "on" when the fork records store racks, "off" without
+local store_bought_timer = 0
+local store_bought_at = 1
+
+-- Every glove item that fits the lead (one per item hash) and its price.
+local function store_items(): ({ number }, { [number]: number })
+    local items: { number } = {}
+    local price: { [number]: number } = {}
+    for _, g in GLOVES do
+        if fits_lead(g) then
+            local item = tonumber(g.item, 16) :: number
+            if price[item] == nil then
+                price[item] = g.price :: number
+                table.insert(items, item)
+            end
+        end
+    end
+    return items, price
+end
+
+local function start_store_reg(who: string)
+    local items, price = store_items()
+    local template = DEFAULT_TEMPLATE
+    local s = setup
+    if s ~= nil and s.lead == who and s.template ~= 0 then
+        template = s.template
+    else
+        template = find_template(who)
+    end
+    store_reg = { lead = who, items = items, price = price, template = template, step = "info", at = 1,
+        first = nil, done = false, failed = 0, sold = 0 }
+end
+
+local STORE_STEPS: { [string]: string } = { info = "name", name = "label", label = "section", section = "list",
+    list = "sell", sell = "done" }
+
+-- A few calls per tick, like the wardrobe setup.
+local function step_store_reg()
+    local r = store_reg
+    if r == nil or r.done then
+        return
+    end
+    local budget = PER_TICK
+    while budget > 0 and not r.done do
+        if r.step == "label" or r.step == "section" then
+            budget -= 1
+            if r.step == "label" then
+                if texts_ok then
+                    ncall(N_TEXT_SET, "u64,buf->i32", hex(STORE_GLOVES_KEY), words_buf(GLOVES_LABEL))
+                end
+            else
+                local first = r.first
+                if first == nil then
+                    r.done = true
+                    log("store: no glove could be put on sale")
+                    return
+                end
+                local ok, v = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(STORE_ROOT_KEY),
+                    hex(STORE_GLOVES_KEY), hex(STORE_WATCHES_NODE), hex(first :: number))
+                if not ok or v == -2 then
+                    store_mode = "none"
+                    r.done = true
+                    log("store: no Gloves list in the store (" .. tostring(v) .. "); BUY GLOVES opens the mod's list")
+                    return
+                elseif v == -1 then
+                    return -- item sets not loaded yet: next tick
+                end
+            end
+            r.step, r.at = STORE_STEPS[r.step], 1
+            continue
+        end
+        local item = r.items[r.at]
+        if item == nil then
+            r.step, r.at = STORE_STEPS[r.step], 1
+            if r.step == "done" then
+                r.done = true
+                log(string.format("store: %d gloves on sale in the game's store menu (%d failed)", r.sold, r.failed))
+                log_memory("gloves put on sale")
+            end
+            continue
+        end
+        budget -= 1
+        if r.step == "info" then
+            local ok, v = ncall(N_INFO_ADD, "u64,u64->i32", hex(item), hex(r.template))
+            if ok and v == 1 then
+                r.first = r.first or item
+            else
+                r.failed += 1
+                table.remove(r.items, r.at)
+                continue
+            end
+        elseif r.step == "name" then
+            local words = item_names[string.format("%08X", item)]
+            if texts_ok and words ~= nil then
+                ncall(N_SET_NAME, "u64,buf->i32", hex(item), words_buf(words))
+            end
+        elseif r.step == "list" then
+            if item ~= r.first then
+                local ok, v = ncall(N_ADD_TO_NODE, "u64,u64->i32", hex(STORE_GLOVES_KEY), hex(item))
+                if not ok or v == -2 then
+                    store_mode = "none"
+                    r.done = true
+                    log("store: _ITEM_SET_ADD_TO_NODE failed (" .. tostring(v) .. "); BUY GLOVES opens the mod's list")
+                    return
+                elseif v == -1 then
+                    return
+                end
+            end
+        elseif r.step == "sell" then
+            local ok, v = ncall(N_STORE_ADD, "u64,u64,u64->i32", hex(item), r.price[item] or 50, hex(r.template))
+            if ok and type(v) == "number" and v >= 1 then
+                r.sold += 1
+            elseif not ok or v == -2 then
+                store_mode = "none"
+                r.done = true
+                log("store: _STORE_ITEM_ADD failed (" .. tostring(v) .. "); BUY GLOVES opens the mod's list")
+                return
+            else
+                r.failed += 1
+            end
+        end
+        r.at += 1
+    end
+end
+
+local store_close: (why: string) -> ()
+
+-- The store menu checks each glove's kit exists, and kits from other models'
+-- outfits exist only while that outfit is streamed in: stream them in before
+-- the menu opens and keep them until it closes.
+local STREAM_MAX = 16 -- outfits at most, one per glove item (only for kits the game has not loaded)
+local STREAM_WAIT = 6 -- seconds to wait for them before opening anyway
+local stream: { reqs: { string }, since: number }? = nil
+local stream_clock = 0 -- seconds, advanced by the store tick
+
+local function stream_release()
+    local st = stream
+    stream = nil
+    if st ~= nil then
+        for _, req in st.reqs do
+            pcall(vise.native.call, "MISC::_RELEASE_OUTFIT_REQUEST", "h->", req)
+        end
+    end
+end
+
+-- The store's tier decides which gloves are on sale there (as in the mod's own
+-- list): item hash -> true. nil = all of them.
+local store_stock: { [number]: boolean }? = nil
+
+-- Puts only the gloves of this store's tier on sale (needs _STORE_ITEM_SHOW in
+-- VISE; without it every glove stays on sale). Loading every glove's outfit at
+-- once ran the game out of memory, so only these are loaded.
+local store_show_ok = true
+local function pick_stock(ped: string)
+    store_stock = nil
+    local r = store_reg
+    if r == nil or not store_show_ok then
+        return
+    end
+    local x, y = position(ped)
+    local store = if x ~= nil and y ~= nil then nearest_store(x :: number, y :: number, STORE_RADIUS) else nil
+    local tier = if store ~= nil then store.tier else "street"
+    local kinds: { [string]: boolean } = {}
+    for _, k in TIERS[tier] or TIERS.street do
+        kinds[k] = true
+    end
+    local stock: { [number]: boolean } = {}
+    for _, g in GLOVES do
+        if kinds[g.kind] and fits_lead(g) then
+            stock[tonumber(g.item, 16) :: number] = true
+        end
+    end
+    local shown = 0
+    for _, item in r.items do
+        local on = stock[item] == true
+        local ok, v = ncall(N_STORE_SHOW, "u64,u64->i32", hex(item), if on then 1 else 0)
+        if not ok then
+            store_show_ok = false
+            log("no _STORE_ITEM_SHOW in this VISE (" .. tostring(v) .. "); every glove on sale in every store")
+            return
+        end
+        if on then
+            shown += 1
+        end
+    end
+    store_stock = stock
+    log(string.format("store: %d gloves on sale here (%s tier)", shown, tier))
+end
+
+-- true when the gloves' outfits are in (or the wait is over)
+local function stream_ready(): boolean
+    local st = stream
+    if st == nil then
+        local reqs: { string } = {}
+        local seen: { [string]: boolean } = {}
+        local stock = store_stock
+        for _, g in GLOVES do
+            if #reqs >= STREAM_MAX then
+                break
+            end
+            local needed = stock == nil or stock[tonumber(g.item, 16) :: number] == true
+            if needed and fits_lead(g) and g.item ~= nil then
+                -- the fork says whether the kit is in already: skip those
+                local kok, loaded = pcall(vise.native.call, "0x56495345534B4954", "u64->i32", tonumber(g.item, 16))
+                needed = not (kok and loaded == 1)
+            end
+            if needed and fits_lead(g) and g.model ~= nil and g.outfit ~= nil then
+                local id = g.item -- one outfit per item: its kit is all the menu needs
+                if not seen[id] then
+                    seen[id] = true
+                    local ok, req = pcall(vise.native.call, "VISE::_REQUEST_MODEL_OUTFIT", "u64,u32->h",
+                        vise.mm3_64(g.model), g.outfit)
+                    if ok and type(req) == "string" and req ~= NONE16 then
+                        table.insert(reqs, req)
+                    end
+                end
+            end
+        end
+        stream = { reqs = reqs, since = stream_clock }
+        log(string.format("store: streaming %d glove outfits for the menu", #reqs))
+        return #reqs == 0
+    end
+    local s2 = stream :: { reqs: { string }, since: number }
+    if stream_clock - s2.since >= STREAM_WAIT then
+        return true
+    end
+    for _, req in s2.reqs do
+        local ok, done = pcall(vise.native.call, "MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", req)
+        if ok and done ~= true then
+            return false
+        end
+    end
+    return true
+end
+
+-- BUY GLOVES with the store natives: true when the counter menu opened.
+local function store_browse(ped: string): boolean
+    local r = store_reg
+    if store_mode ~= "native" or r == nil or r.lead ~= lead then
+        return false
+    end
+    if not r.done then
+        store_open_wanted = true
+        notify_brief("Getting the gloves out...")
+        return true
+    end
+    if r.sold == 0 then
+        store_open_wanted = false
+        return false
+    end
+    if stream == nil then
+        pick_stock(ped)
+    end
+    if not stream_ready() then
+        if not store_open_wanted then
+            notify_brief("Getting the gloves out...")
+        end
+        store_open_wanted = true
+        return true
+    end
+    store_open_wanted = false
+    local ok, v = ncall(N_STORE_OPEN, "u64,u64->i32", hex(STORE_GLOVES_KEY), STORE_OPEN_SECONDS)
+    if not ok or type(v) ~= "number" or v < 1 then
+        log("store: _STORE_OPEN_SECTION -> " .. tostring(v) .. "; the mod's own list instead")
+        if ok and v == -2 then
+            store_mode = "none"
+        end
+        return false
+    end
+    local x, y, z = position(ped)
+    store_open = { x = x or 0, y = y or 0, z = z or 0, lead = r.lead }
+    store_bought_at = 1
+    log(string.format("store: gloves on %d rack lists", v))
+    log_memory("store menu about to open")
+    buy_diag_wardrobe()
+    -- Open the game's store menu right here: the nearest rack's own "used"
+    -- event, with only that rack's list showing the gloves (fork counter natives).
+    if racks_watch == "on" and x ~= nil and y ~= nil and z ~= nil then
+        local cok, cv = ncall(N_COUNTER_OPEN, "f32,f32,f32,f32->i32", x, y, z, COUNTER_REACH)
+        log("store: _STORE_COUNTER_OPEN -> " .. tostring(cv))
+        if cok and cv == 1 then
+            return true
+        end
+        if cok and cv == -2 then
+            racks_watch = "off"
+        end
+    end
+    -- not opened at the counter: gloves are sold only there, so the racks go
+    -- straight back to normal and the mod's own list opens instead
+    store_close("the counter menu did not open")
+    return false
+end
+
+store_close = function(why: string)
+    stream_release()
+    if store_open ~= nil then
+        store_open = nil
+        ncall(N_STORE_OPEN, "u64,u64->i32", hex(STORE_GLOVES_KEY), 0)
+        log("store: racks back to normal (" .. why .. ")")
+    end
+end
+
+-- Diagnostics for buying in the game's store (log only).
+local diag_glove: string? = "?"
+local diag_timer = 0
+local DIAG_KEYS = { "LSHIFT", "RSHIFT", "SHIFT", "ENTER", "RETURN", "SPACE", "E", "F" }
+local DIAG_PADS = { "A", "B", "X", "Y" }
+local function buy_diag(dt: number, ped: string)
+    if store_open == nil then
+        diag_glove = "?"
+        return
+    end
+    for _, k in DIAG_KEYS do
+        local ok, p = pcall(vise.input.just_pressed, k)
+        if ok and p == true then
+            log("buy diag: key " .. k .. " pressed; on the hands: " .. tostring(diag_glove))
+        end
+    end
+    for _, b in DIAG_PADS do
+        local ok, p = pcall(vise.input.pad_just_pressed, b)
+        if ok and p == true then
+            log("buy diag: pad " .. b .. " pressed; on the hands: " .. tostring(diag_glove))
+        end
+    end
+    diag_timer -= dt
+    if diag_timer > 0 then
+        return
+    end
+    diag_timer = 0.3
+    local found = nil
+    local c = call("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
+    if type(c) == "number" then
+        if call("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c) == true then
+            for _, piece in pieces_of(c) do
+                if is_glove(piece) then
+                    found = string.sub(piece, 3)
+                    break
+                end
+            end
+        end
+        call("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
+    end
+    local now = found or "none"
+    if now ~= diag_glove then
+        diag_glove = now
+        local item = if found then tonumber(string.sub(found, -8), 16) else nil
+        local has = nil
+        if item ~= nil then
+            local ok, h = pcall(vise.wardrobe.has, item)
+            has = if ok then h else "err"
+        end
+        log(string.format("buy diag: on the hands now %s (owned by the mod %s, in the game's wardrobe %s)",
+            now, tostring(found ~= nil and owned[found] == true), tostring(has)))
+    end
+end
+
+-- Logs how full the lead's wardrobe is, by slot (log only).
+buy_diag_wardrobe = function()
+    local ok, n = pcall(vise.wardrobe.count)
+    if not ok or type(n) ~= "number" then
+        log("buy diag: wardrobe count failed: " .. tostring(n))
+        return
+    end
+    local slots: { [string]: number } = {}
+    local gloves = 0
+    for i = 0, math.min(n, 2000) - 1 do
+        local gok, h = pcall(vise.wardrobe.get, i)
+        if gok and type(h) == "number" then
+            local sok, slot = ncall(N_SLOT_OF, "u64->u32", hex(h))
+            local key = if sok and type(slot) == "number" then string.format("%08X", slot) else "?"
+            slots[key] = (slots[key] or 0) + 1
+            if glove_items[string.format("%08X", h)] then
+                gloves += 1
+            end
+        end
+    end
+    local parts = {}
+    for k, v in slots do
+        table.insert(parts, k .. "=" .. v)
+    end
+    table.sort(parts)
+    log(string.format("buy diag: wardrobe has %d items, %d gloves; by slot: %s", n, gloves, table.concat(parts, " ")))
+end
+
+-- A glove the game's store sold shows up in the wardrobe: record it (a few
+-- items a check, only while the racks show gloves).
+local function watch_store_buys(dt: number)
+    local r = store_reg
+    if store_open == nil or r == nil or lead == nil or r.lead ~= lead then
+        return
+    end
+    store_bought_timer -= dt
+    if store_bought_timer > 0 then
+        return
+    end
+    store_bought_timer = STORE_BOUGHT_SECONDS
+    local who = lead :: string
+    for _ = 1, 8 do
+        if #r.items == 0 then
+            return
+        end
+        if store_bought_at > #r.items then
+            store_bought_at = 1
+        end
+        local item = r.items[store_bought_at]
+        store_bought_at += 1
+        local hex8 = string.format("%08X", item)
+        local mine = in_wardrobe[item] == true
+        if not mine then
+            for _, g in GLOVES do
+                if g.item == hex8 and owned[g.key :: string] then
+                    mine = true
+                    break
+                end
+            end
+        end
+        if not mine then
+            local ok, has = pcall(vise.wardrobe.has, item)
+            if ok and has == true then
+                local key = if worn[who] ~= nil and string.sub(worn[who], -8) == hex8 then worn[who] else nil
+                if key == nil then
+                    for _, g in GLOVES do
+                        if g.item == hex8 and fits_lead(g) then
+                            key = g.key
+                            break
+                        end
+                    end
+                end
+                if key ~= nil then
+                    log("store: the game's store sold " .. hex8)
+                    -- the game put it in the wardrobe itself, but not in the Gloves
+                    -- list: the purchase setup adds it there (and preloads it)
+                    record_purchase(key :: string, false)
+                end
+            end
+        end
+    end
+end
+
+-- Every tick in native mode.
+local function step_store(dt: number, ped: string)
+    if store_mode == "unknown" then
+        local ok = ncall(N_STORE_INFO, "u64->i32", hex(0))
+        store_mode = if ok then "native" else "none"
+        if not ok then
+            log("no VISE store natives: BUY GLOVES opens the mod's own list")
+        end
+    end
+    if store_mode == "native" and racks_watch == "unknown" then
+        local ok, v = ncall(N_RACKS_WATCH, "->i32")
+        racks_watch = if ok and type(v) == "number" and v >= 0 then "on" else "off"
+        log("store: rack watch " .. racks_watch .. " (" .. tostring(v) .. ")")
+    end
+    if store_mode ~= "native" then
+        return
+    end
+    local in_store = place ~= nil and (place :: Place).where == "store"
+    local r = store_reg
+    if lead ~= nil and (in_store or store_open ~= nil) and (r == nil or r.lead ~= lead) then
+        start_store_reg(lead :: string)
+    end
+    step_store_reg()
+    local o = store_open
+    if o ~= nil then
+        local x, y, z = position(ped)
+        if lead ~= o.lead then
+            store_close("another lead")
+        elseif x ~= nil and y ~= nil and z ~= nil
+            and math.sqrt((x - o.x) ^ 2 + (y - o.y) ^ 2 + (z - o.z) ^ 2) > STORE_LEAVE_METRES then
+            store_close("left the store")
+        end
+    end
+    stream_clock += dt
+    watch_store_buys(dt)
+    pcall(buy_diag, dt, ped)
+    if store_open_wanted and store_reg ~= nil and (store_reg :: StoreReg).done then
+        if not store_browse(ped) then
+            store_open_wanted = false
+            if place ~= nil and (place :: Place).where == "store" then
+                open_place("store", (place :: Place).tier)
+            end
         end
     end
 end
@@ -2223,6 +3183,7 @@ local function step_v2_wear(dt: number, ped: string)
             local key = glove_key_of(now)
             if by_key[key] ~= nil and worn[who] ~= key then
                 worn[who] = key
+                last_pair[who] = key -- the hold button puts this pair back on
                 save()
             end
         end
@@ -2246,6 +3207,7 @@ local function step_v2_wear(dt: number, ped: string)
         v2.last = nil
         if worn[who] ~= nil then
             log("gloves off (wardrobe)")
+            last_pair[who] = worn[who] -- the hold button can put them back on
             worn[who] = nil
             save()
         end
@@ -2276,6 +3238,7 @@ local function step_v2_wear(dt: number, ped: string)
         log(string.format("wardrobe picked %s (%s): putting the pair on", tostring(g.name), now :: string))
     end
     worn[who] = g.key
+    last_pair[who] = g.key :: string -- the hold button takes this pair off and puts it back on
     save()
     start_job(g)
 end
@@ -2320,13 +3283,14 @@ vise.on_tick(function(dt: number)
             check_in = 0
             setup = nil -- a save was loaded: its wardrobe gets the gloves again
             wardrobe_dirty = true
+            store_reg = nil -- and the store's gloves are put on sale again (next store visit)
             v2.known, v2.last, v2.rest = false, nil, 0
         end
         lead = who(ped)
         if native_mode == "unknown" then
             if NATIVE_WARDROBE and probe_native_wardrobe() then
                 native_mode = "native"
-                log("VISE NativeUI wardrobe natives found: owned gloves go in Wardrobe > Accessories; no keys")
+                log("VISE NativeUI wardrobe natives found: owned gloves go in Wardrobe > Accessories > Gloves")
             else
                 native_mode = "stock"
                 log(if NATIVE_WARDROBE
@@ -2337,10 +3301,14 @@ vise.on_tick(function(dt: number)
         local native = native_mode == "native"
         if native then
             step_wardrobe(dt)
+            step_store(dt, ped)
+        end
+        if #store_purchases > 0 then
+            do_store_purchases()
         end
         do_pending(ped)
-        if not native then
-            step_hold(dt, ped)
+        if HOLD_ENABLED then
+            step_hold(dt, ped) -- hold K / d-pad left, gloves off or back on
         end
 
         -- the list menu
@@ -2416,9 +3384,18 @@ vise.on_tick(function(dt: number)
             open_menu({ where = "setup", level = "kinds", kinds = {}, page = 1, rows = {} })
         end
 
+        watch_trouble(dt, ped)
+        memory_timer -= dt
+        if memory_timer <= 0 then
+            memory_timer = 30
+            log_memory("every 30 s")
+        end
         keep_prompt(ped)
         if prompt_id ~= nil and place ~= nil and menu == nil and queued == nil and Prompt.pressed(prompt_id) then
-            open_place(place.where, place.tier)
+            -- v2: the game's own store menu on the racks; else the mod's list
+            if not (native and place.where == "store" and store_browse(ped)) then
+                open_place(place.where, place.tier)
+            end
         end
 
         -- dressing, and keeping the gloves on
