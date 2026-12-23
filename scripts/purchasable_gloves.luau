@@ -552,9 +552,11 @@ end
 -- New Game reads no save, so the gloves of the story played (or loaded at
 -- start-up) before it would go into the new one. The story's first missions
 -- are only active at its start, long before a store can be reached: owning
--- gloves then means they are the last story's, and they are let go.
+-- gloves then means they are the last story's, and they are let go. Later in a
+-- story the list is long (639 seen): a long one is never taken for a new story.
 local story = {
     START = { [0x5C26B547] = true, [0x92396B93] = true }, -- the two parts of the prologue
+    MOST = 64, -- more nodes than this: not the start of a story
     HOLD = 20, -- at most this long after a load before gloves go in the wardrobe
     wait = 20, at = 0, hits = 0, starting = false, said = false,
     off = vise.storage.get("story_start_off") == true,
@@ -583,16 +585,24 @@ function story.step(dt: number): boolean
         return false -- can't tell now (a mission, still loading, or a VISE without it)
     end
     local at_start, names = false, {}
-    for i = 0, math.min(n, 64) - 1 do
+    for i = 0, math.min(n, story.MOST) - 1 do
         local nok, node = pcall(vise.native.call, "VISE::_FLOW_ACTIVE_NODE", "u32->u32", i)
         if nok and type(node) == "number" then
             at_start = at_start or story.START[node] == true
             table.insert(names, string.format("%08X", node))
         end
     end
+    local listed = at_start
+    at_start = at_start and n <= story.MOST
     if not story.said then
         story.said = true
-        log(string.format("story: %d active (%s)%s", n, table.concat(names, " "), if at_start then "; at its start" else ""))
+        for i = story.MOST, math.min(n, 2000) - 1 do -- once a load, for the log only
+            local nok, node = pcall(vise.native.call, "VISE::_FLOW_ACTIVE_NODE", "u32->u32", i)
+            listed = listed or (nok and story.START[node] == true)
+        end
+        log(string.format("story: %d nodes, prologue %s%s%s", n, if listed then "listed" else "not listed",
+            if at_start then ", at its start" else "",
+            if n <= 16 then " (" .. table.concat(names, " ") .. ")" else ""))
     end
     if not at_start then
         story.wait, story.hits, story.starting = 0, 0, false
@@ -2713,7 +2723,37 @@ local function start_store_reg(who: string)
 end
 
 local STORE_STEPS: { [string]: string } = { info = "name", name = "label", label = "section", section = "list",
-    list = "sell", sell = "done" }
+    list = "sell", sell = "tab", tab = "shelf", shelf = "done" }
+
+-- The wardrobe's Gloves section, made before anything is bought. A changing room
+-- lists its sections once and again about 2 s after new clothes, which is sooner
+-- than a purchase is noticed here: the first pair would have had no section. Pairs
+-- not owned never show in the wardrobe, and neither does a section without any.
+-- True when done (or not possible: a purchase then makes it, as before).
+local function shelf_section(first: number): boolean
+    if set_native ~= "section" then
+        return true
+    end
+    if texts_ok then
+        ncall(N_TEXT_SET, "u64,buf->i32", hex(GLOVES_KEY), words_buf(GLOVES_LABEL))
+    end
+    local made = 0
+    for _, node in { WATCHES_NODE, JEWELRY_NODE } do
+        local ok, v = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
+            hex(node), hex(first))
+        if not ok or type(v) ~= "number" or v == -2 then
+            return true
+        elseif v == -1 then
+            return false -- item sets not loaded yet: next tick
+        end
+        made += v
+    end
+    if made > 0 then
+        section_anchor = first
+        vise.storage.set("section_anchor", first)
+    end
+    return true
+end
 
 -- A few calls per tick, like the wardrobe setup.
 local function step_store_reg()
@@ -2749,6 +2789,14 @@ local function step_store_reg()
                 -- the women's store set has no Watches list; the men's has the section by now
                 ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(STORE_ROOT_KEY), hex(STORE_GLOVES_KEY),
                     hex(STORE_JEWELRY_NODE), hex(first :: number))
+            end
+            r.step, r.at = STORE_STEPS[r.step], 1
+            continue
+        end
+        if r.step == "tab" then
+            budget -= 1
+            if r.first ~= nil and not shelf_section(r.first :: number) then
+                return
             end
             r.step, r.at = STORE_STEPS[r.step], 1
             continue
@@ -2790,6 +2838,10 @@ local function step_store_reg()
                 elseif v == -1 then
                     return
                 end
+            end
+        elseif r.step == "shelf" then
+            if set_native == "section" then
+                ncall(N_ADD_TO_NODE, "u64,u64->i32", hex(GLOVES_KEY), hex(item)) -- in it already: left as is
             end
         elseif r.step == "sell" then
             local ok, v = ncall(N_STORE_ADD, "u64,u64,u64->i32", hex(item), r.price[item] or 50, hex(r.template))
