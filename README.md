@@ -81,6 +81,9 @@ for that character are there. Pick one to wear it.
   names for them. Some have a plain grey box instead of a picture in the menu.
 - **The prompt needs staff.** It's placed at the cashier. In a store where the mod finds no staff,
   there's no prompt.
+- **The wardrobe can say nothing is equipped while you're wearing gloves.** This can happen with a pair
+  you tried on and then bought in a store. Nothing is lost. Put on a different pair in the wardrobe, then
+  take it off.
 - **New stories start with no gloves.** The mod looks for the start of the story to do this. If gloves
   ever carry over into a new game, please report it.
 
