@@ -3108,6 +3108,168 @@ local function step_store(dt: number, ped: string)
     end
 end
 
+-- The home wardrobe's list --------------------------------------------------------------
+-- The game's wardrobe leaves out every item whose kit isn't loaded when it
+-- builds its list, and the kits of most gloves come from other characters'
+-- outfits: with 37 owned, only the 16 that happened to be loaded were listed.
+-- So near a wardrobe (a home, or indoors anywhere but a clothing store) the
+-- owned gloves' outfits are loaded before the wardrobe is opened, one a tick,
+-- and let go after the lead leaves. The store menu streams its own.
+local home = {
+    places = { -- homes, for wardrobes the game doesn't count as indoors
+        { x = -2350.0, y = -5536.6 }, -- Jason's house, the Keys
+        { x = -28.6, y = -939.3 }, -- Pegassi Residences
+        { x = -466.6, y = 1231.9 }, -- Bayside Apartment
+        { x = -5362.8, y = 3483.1 }, -- Port Gellhorn Motel
+        { x = -4581.0, y = -2933.0 }, -- Watson Bay Safehouse
+    },
+    RADIUS = 60, -- metres from a home
+    STORE_CLEAR = 60, -- metres from a clothing store where the store menu has the memory
+    KEEP_SECONDS = 10, -- kept this long after leaving
+    MIN_FREE_MB = 80, -- no more outfits with less game memory free than this
+    ok = true, -- false once VISE turns out not to have the natives
+    lead = nil :: string?,
+    reqs = {} :: { [number]: string }, -- item -> its outfit request
+    items = {} :: { number },
+    at = 1,
+    look = 0, -- seconds to the next look at where the lead is
+    left = 0, -- seconds the lead has been away
+    near = false,
+    said = "",
+}
+
+function home.release(why: string)
+    local n = 0
+    for _, req in home.reqs do
+        pcall(vise.native.call, "MISC::_RELEASE_OUTFIT_REQUEST", "h->", req)
+        n += 1
+    end
+    table.clear(home.reqs)
+    table.clear(home.items)
+    home.lead, home.at, home.said = nil, 1, ""
+    if n > 0 then
+        log(string.format("wardrobe: let go of %d glove outfits (%s)", n, why))
+    end
+end
+
+-- Whether a wardrobe may be close. In a clothing store: no.
+function home.is_near(ped: string): boolean
+    local x, y = position(ped)
+    if x == nil or y == nil then
+        return home.near
+    end
+    if nearest_store(x, y, home.STORE_CLEAR) ~= nil then
+        return false
+    end
+    for _, p in home.places do
+        if math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) <= home.RADIUS then
+            return true
+        end
+    end
+    local ok, interior = pcall(vise.native.call, "INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+    return ok and type(interior) == "number" and interior ~= 0
+end
+
+-- The pair whose outfit brings an item's kit in: an owned one before any other.
+function home.pair_of(item: number): Glove?
+    local hex8 = string.format("%08X", item)
+    local any: Glove? = nil
+    for _, g in GLOVES do
+        if g.item == hex8 and fits_lead(g) and g.model ~= nil and g.outfit ~= nil then
+            if owned[g.key :: string] then
+                return g
+            end
+            any = any or g
+        end
+    end
+    return any
+end
+
+-- One glove a tick, round and round while near: a kit that isn't in, or that
+-- the game let go of, gets its outfit loaded.
+function home.step(dt: number, ped: string)
+    if not home.ok or lead == nil then
+        return
+    end
+    home.look -= dt
+    if home.look <= 0 then
+        home.look = 1
+        home.near = home.is_near(ped)
+        if home.near then
+            home.left = 0
+        elseif home.lead ~= nil then
+            home.left += 1
+            local x, y = position(ped)
+            if x ~= nil and y ~= nil and nearest_store(x, y, home.STORE_CLEAR) ~= nil then
+                home.release("at a store")
+            elseif home.left >= home.KEEP_SECONDS then
+                home.release("left")
+            end
+        end
+    end
+    if not home.near then
+        return
+    end
+    if home.lead ~= lead then
+        home.release("another lead")
+        home.lead = lead
+    end
+    if home.at > #home.items then
+        -- a round is over: say how many the wardrobe can list, and start again
+        -- (with the gloves bought since)
+        if #home.items > 0 then
+            local loaded, waiting = 0, 0
+            for _, item in home.items do
+                local ok, v = pcall(vise.native.call, "0x56495345534B4954", "u64->i32", item)
+                if ok and v == 1 then
+                    loaded += 1
+                elseif home.reqs[item] ~= nil then
+                    waiting += 1
+                end
+            end
+            local said = string.format("%d of %d owned gloves loaded, %d on the way", loaded, #home.items, waiting)
+            if said ~= home.said then
+                home.said = said
+                log("wardrobe: " .. said)
+                log_memory("at a wardrobe")
+            end
+        end
+        home.items, home.at = owned_items(lead :: string), 1
+        return
+    end
+    local item = home.items[home.at]
+    home.at += 1
+    if home.reqs[item] ~= nil then
+        return
+    end
+    local ok, v = pcall(vise.native.call, "0x56495345534B4954", "u64->i32", item)
+    if not ok then
+        home.ok = false
+        log("wardrobe: this VISE can't say which gloves are loaded; the wardrobe lists only those the game has")
+        return
+    end
+    if v ~= 0 then
+        return -- in already, or VISE can't tell yet
+    end
+    local mok, mb = ncall(N_GAME_MEMORY, "->i32")
+    if mok and type(mb) == "number" and mb >= 0 and mb < home.MIN_FREE_MB then
+        return
+    end
+    local g = home.pair_of(item)
+    if g == nil then
+        return
+    end
+    local rok, req = pcall(vise.native.call, "VISE::_REQUEST_MODEL_OUTFIT", "u64,u32->h", vise.mm3_64(g.model), g.outfit)
+    if not rok then
+        home.ok = false
+        home.release("VISE can't load outfits")
+        return
+    end
+    if type(req) == "string" and req ~= NONE16 then
+        home.reqs[item] = req
+    end
+end
+
 -- Wearing gloves picked in the game's wardrobe (v2) ----------------------------------
 -- A glove's wardrobe item is cloned from a watch, so when the player picks it
 -- the game dresses the lead with the watch's model (or nothing), not gloves.
@@ -3278,6 +3440,7 @@ vise.on_unload(function(reason: string)
     end
     pcall(Prompt.remove_all)
     pcall(ListMenu.close)
+    pcall(home.release, "the mod is unloading")
     if job ~= nil then
         pcall(release, job)
     end
@@ -3324,6 +3487,9 @@ vise.on_tick(function(dt: number)
         if native then
             step_wardrobe(dt)
             step_store(dt, ped)
+            home.step(dt, ped)
+        elseif next(home.reqs) ~= nil then
+            home.release("the native wardrobe is off")
         end
         if #store_purchases > 0 then
             do_store_purchases()
