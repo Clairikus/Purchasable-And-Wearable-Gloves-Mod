@@ -2052,7 +2052,7 @@ local N_SET_LIKE = "0x564953455341444C" -- VISE::_ITEM_SET_ADD_LIKE u64,u64->i32
 local ACCESSORIES_KEY = 0x022D877B -- Wardrobe > Accessories
 local GLOVES_KEY = 0x474C4F56 -- "GLOV": the new Gloves section
 local WATCHES_NODE = 0xDBE270F9 -- the Watches section, copied for Gloves
-local EYEWEAR_NODE = 0xD3AAD586 -- Eyewear, copied where there is no Watches section (Lucia's second wardrobe set)
+local JEWELRY_NODE = 0xD3AAD586 -- Jewelry, copied where there is no Watches section (Lucia's second wardrobe set)
 local DEFAULT_TEMPLATE = 0x8459F6C8 -- Takio Digital Sports Watch (Jason)
 local WATCHES_SLOT = 0x01ADD2EE -- the slot owned watches sit in
 local TEST_GLOVES: { [string]: number } = { J = 0x20F4D4A8, L = 0xE981162F } -- Work Gloves 1 / Work Gloves 3
@@ -2359,7 +2359,7 @@ local function setup_once(s: Setup): string
     end
     -- sets that have the section by now are left as they are
     local _, more = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
-        hex(EYEWEAR_NODE), hex(first :: number))
+        hex(JEWELRY_NODE), hex(first :: number))
     if more == -2 then
         return "stop"
     end
