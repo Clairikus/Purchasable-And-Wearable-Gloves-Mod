@@ -2052,6 +2052,7 @@ local N_SET_LIKE = "0x564953455341444C" -- VISE::_ITEM_SET_ADD_LIKE u64,u64->i32
 local ACCESSORIES_KEY = 0x022D877B -- Wardrobe > Accessories
 local GLOVES_KEY = 0x474C4F56 -- "GLOV": the new Gloves section
 local WATCHES_NODE = 0xDBE270F9 -- the Watches section, copied for Gloves
+local EYEWEAR_NODE = 0xD3AAD586 -- Eyewear, copied where there is no Watches section (Lucia's second wardrobe set)
 local DEFAULT_TEMPLATE = 0x8459F6C8 -- Takio Digital Sports Watch (Jason)
 local WATCHES_SLOT = 0x01ADD2EE -- the slot owned watches sit in
 local TEST_GLOVES: { [string]: number } = { J = 0x20F4D4A8, L = 0xE981162F } -- Work Gloves 1 / Work Gloves 3
@@ -2355,7 +2356,14 @@ local function setup_once(s: Setup): string
         return "stop"
     elseif r == -1 then
         return "later"
-    elseif type(r) == "number" and r >= 1 then
+    end
+    -- sets that have the section by now are left as they are
+    local _, more = ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(ACCESSORIES_KEY), hex(GLOVES_KEY),
+        hex(EYEWEAR_NODE), hex(first :: number))
+    if more == -2 then
+        return "stop"
+    end
+    if type(r) == "number" and r >= 1 then
         section_anchor = first
         vise.storage.set("section_anchor", first)
     elseif section_anchor == nil then
@@ -2603,6 +2611,7 @@ local N_STORE_OPEN = "0x564953454F50534E" -- VISE::_STORE_OPEN_SECTION u64,u64->
 local STORE_ROOT_KEY = 0x44C6B5A1 -- root of the clothing store item sets (men 0x39C5D33F, women 0x9D28EA9C)
 local STORE_GLOVES_KEY = 0x474C5354 -- "GLST": the Gloves list under the store root (not the wardrobe's GLOV)
 local STORE_WATCHES_NODE = 0xD5605A54 -- the store's Watches list, copied for Gloves
+local STORE_JEWELRY_NODE = 0xFAF3C3BD -- Jewelry, copied where there is no Watches list (the women's stores)
 local STORE_OPEN_SECONDS = 15 -- how long the counter menu's list shows gloves after BUY GLOVES (stretched while in the menu)
 local STORE_LEAVE_METRES = 35 -- walking this far from where BUY GLOVES was pressed ends it
 local STORE_BOUGHT_SECONDS = 1 -- how often the wardrobe is checked for a glove the store sold
@@ -2689,6 +2698,9 @@ local function step_store_reg()
                 elseif v == -1 then
                     return -- item sets not loaded yet: next tick
                 end
+                -- the women's store set has no Watches list; the men's has the section by now
+                ncall(N_SET_SECTION, "u64,u64,u64,u64->i32", hex(STORE_ROOT_KEY), hex(STORE_GLOVES_KEY),
+                    hex(STORE_JEWELRY_NODE), hex(first :: number))
             end
             r.step, r.at = STORE_STEPS[r.step], 1
             continue
@@ -2796,7 +2808,20 @@ local function pick_stock(ped: string)
         end
     end
     local shown = 0
-    for _, item in r.items do
+    -- the other lead's gloves too: put on sale earlier this session, they stay in the list
+    local all: { number } = table.clone(r.items)
+    local seen: { [number]: boolean } = {}
+    for _, item in all do
+        seen[item] = true
+    end
+    for _, g in GLOVES do
+        local item = tonumber(g.item, 16) :: number
+        if not seen[item] then
+            seen[item] = true
+            table.insert(all, item)
+        end
+    end
+    for _, item in all do
         local on = stock[item] == true
         local ok, v = ncall(N_STORE_SHOW, "u64,u64->i32", hex(item), if on then 1 else 0)
         if not ok then
