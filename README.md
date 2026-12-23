@@ -103,6 +103,8 @@ Open an [issue](https://github.com/Clairikus/Purchasable-And-Wearable-Gloves-Mod
 which store you were in and whether you were playing as Jason or Lucia. Please attach your `vise.log`
 too, because it helps a lot.
 
+You can also DM me at my Discord/Fluxer @Clairikus if you want to request stuff for the mod or ask general questions that aren't answered here.
+
 ## Credits
 
 - Made by Clairikus. I also made [Sleep In Your Car](https://github.com/Clairikus/Sleep-In-Vehicle-).
