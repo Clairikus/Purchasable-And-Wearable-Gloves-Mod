@@ -1574,11 +1574,11 @@ local PAIR_DISTANCE = 4 -- staff this close together are taken to be at the till
 local SCAN_STEP = 4 -- metres between the points searched for staff
 local SCAN_SPAN = 4 -- points each way from the player (a 9 x 9 grid, 32 m across), searched over and over
 
-type Keeper = { x: number, y: number, z: number, fx: number, fy: number, order: number, shopkeeper: boolean }
+type Keeper = { x: number, y: number, z: number, fx: number, fy: number, order: number, shopkeeper: boolean, alive: boolean }
 type Search = { keepers: { [string]: Keeper }, count: number, probes: number, said_none: boolean }
 
 local searches: { [string]: Search } = {} -- store name -> its staff search
-local counters: { [string]: { x: number, y: number, z: number } } = {} -- store name -> prompt spot
+local counters: { [string]: { x: number, y: number, z: number, shopkeeper: boolean } } = {} -- store name -> prompt spot
 local said_scan_error = false
 
 -- The counter: the staff member with most colleagues near them (the tills
@@ -1631,7 +1631,10 @@ local function choose_counter(store_name: string, search: Search)
         end
     end
     local old = counters[store_name]
-    local new = { x = cx + fx * COUNTER_AHEAD, y = cy + fy * COUNTER_AHEAD, z = b.z }
+    if old ~= nil and old.shopkeeper and not any_shopkeeper then
+        return -- back in a store whose shopkeeper isn't seen again yet: the till hasn't moved
+    end
+    local new = { x = cx + fx * COUNTER_AHEAD, y = cy + fy * COUNTER_AHEAD, z = b.z, shopkeeper = any_shopkeeper }
     counters[store_name] = new
     if old ~= nil and math.abs(old.x - new.x) < 0.5 and math.abs(old.y - new.y) < 0.5 then
         return
@@ -1673,7 +1676,7 @@ local function look_for_counter(store_name: string, ped: string, px: number, py:
                     local okf, fx, fy = pcall(vise.native.call, "ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
                     if kx ~= nil and ky ~= nil and kz ~= nil and okf and type(fx) == "number" and type(fy) == "number" then
                         search.count += 1
-                        search.keepers[h] = { x = kx, y = ky, z = kz, fx = fx, fy = fy, order = search.count, shopkeeper = is_keeper }
+                        search.keepers[h] = { x = kx, y = ky, z = kz, fx = fx, fy = fy, order = search.count, shopkeeper = is_keeper, alive = false }
                         choose_counter(store_name, search)
                     end
                 end
@@ -1692,6 +1695,9 @@ end
 -- level, shooting inside, or one of the store's staff dead, fleeing or hurt by
 -- the player. The store stays closed to the player for CLOSED_SECONDS after the
 -- trouble ends (and while any wanted level lasts).
+-- Staff leave the world when the player goes away or the lead changes, and the
+-- game calls a ped that no longer exists dead (IS_ENTITY_DEAD, 0x140437550). So
+-- staff that are gone are forgotten, and only those seen alive can be "down".
 local CLOSED_SECONDS = 300
 local TROUBLE_CHECK = 0.25
 local trouble_clock = 0
@@ -1705,7 +1711,7 @@ end
 
 local function close_store(name: string, why: string)
     if not store_closed(name) then
-        log(string.format("%s won't serve the player for now: %s", name, why))
+        log(string.format("%s won't serve %s for now: %s", name, tostring(lead), why))
     end
     closed_until[name] = trouble_clock + CLOSED_SECONDS
 end
@@ -1715,10 +1721,18 @@ local function staff_trouble(name: string, ped: string): string?
     if search == nil then
         return nil
     end
-    for h in search.keepers do
-        if vise.native.handle_valid(h) then
-            if call("ENTITY::IS_ENTITY_DEAD", "h->b", h) == true then
-                return "staff down"
+    for h, k in search.keepers do
+        if call("ENTITY::DOES_ENTITY_EXIST", "h->b", h) ~= true then
+            search.keepers[h] = nil -- looked for again on the next visit
+        else
+            local dead = call("ENTITY::IS_ENTITY_DEAD", "h->b", h)
+            if dead == false then
+                k.alive = true
+            end
+            if dead == true then
+                if k.alive then
+                    return "staff down"
+                end
             elseif call("PED::IS_PED_FLEEING", "h->b", h) == true then
                 return "staff fleeing"
             elseif call("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,b,b->b", h, ped, true, true) == true then
@@ -1745,6 +1759,10 @@ local function watch_trouble(dt: number, ped: string)
         return
     end
     local name = store.name
+    if closed_until[name] ~= nil and not store_closed(name) then
+        closed_until[name] = nil
+        log(name .. " serves the player again")
+    end
     local wanted = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
     if type(wanted) == "number" and wanted > 0 then
         close_store(name, "wanted level " .. tostring(wanted))
@@ -3598,6 +3616,8 @@ vise.on_tick(function(dt: number)
             setup = nil -- a save was loaded: its wardrobe gets the gloves again
             wardrobe_dirty = true
             store_reg = nil -- and the store's gloves are put on sale again (next store visit)
+            table.clear(closed_until) -- trouble from before the load didn't happen in this save
+            table.clear(searches)
             v2.known, v2.last, v2.rest = false, nil, 0
         end
         lead = who(ped)
