@@ -447,6 +447,7 @@ local last_pair: { [string]: string } = {} -- lead -> the pair the hold button p
 local last_look: { [string]: string } = {} -- lead -> the outfit seen at the last check
 local save_gen = -1
 local use_story_save = true
+local SAVE_BYTES = 4096 -- the most a story save keeps for one mod
 
 local function encode(): string
     local keys = {}
@@ -467,7 +468,10 @@ local function encode(): string
         end
         table.sort(sigs)
         for _, sig in sigs do
-            out ..= "|" .. who .. ":" .. sig .. "=" .. looks[who][sig]
+            local look = "|" .. who .. ":" .. sig .. "=" .. looks[who][sig]
+            if #out + #look <= SAVE_BYTES then -- owned gloves always fit; outfits take what is left
+                out ..= look
+            end
         end
     end
     return out
@@ -501,59 +505,20 @@ local function decode(payload: string?)
     end
 end
 
--- Bought gloves are also kept in .data, so a load (a checkpoint, an older
--- save without the mod's data) never loses them: the owned list is the union.
-local function mirror_owned()
-    local keys: { string } = {}
-    for k in pairs(owned) do
-        table.insert(keys, k)
-    end
-    if #keys == 0 then
-        return
-    end
-    local stored = vise.storage.get("owned_mirror")
-    local have: { [string]: boolean } = {}
-    if type(stored) == "string" then
-        for k in string.gmatch(stored, "[^,]+") do
-            have[k] = true
-        end
-    end
-    local changed = false
-    for _, k in keys do
-        if not have[k] then
-            have[k], changed = true, true
-        end
-    end
-    if changed then
-        local all: { string } = {}
-        for k in pairs(have) do
-            table.insert(all, k)
-        end
-        table.sort(all)
-        vise.storage.set("owned_mirror", table.concat(all, ","))
-    end
-end
-
-local function merge_mirror()
-    local stored = vise.storage.get("owned_mirror")
-    if type(stored) == "string" then
-        for k in string.gmatch(stored, "[^,]+") do
-            if by_key[k] then
-                owned[k] = true
-            end
-        end
-    end
-end
+-- Gloves belong to the playthrough they were bought in, like the game's own
+-- clothes: what is owned is what the loaded save says, and nothing is shared
+-- between saves. (Up to 2.0 a copy in .data was added to every save loaded.)
 
 local function save()
-    mirror_owned()
     local payload = encode()
     if use_story_save then
         local ok, done = pcall(vise.gameui.save_set, SAVE_NAME, save_gen, payload)
         if ok and done then
             return
         end
-        log("story save refused the data (" .. tostring(done) .. "); kept in .data instead")
+        -- a load came between (that save's gloves count), or this save could not be read
+        log("story save refused the data (" .. tostring(done) .. ")")
+        return
     end
     vise.storage.set("owned_and_worn", payload)
 end
@@ -563,22 +528,99 @@ local function read_save(): boolean
     if not use_story_save then
         return false
     end
-    local ok, gen, payload = pcall(vise.gameui.save_get, SAVE_NAME)
+    local ok, gen, payload, why = pcall(vise.gameui.save_get, SAVE_NAME)
     if not ok or type(gen) ~= "number" then
         use_story_save = false
         log("story saves unavailable; keeping gloves in .data")
         local v = vise.storage.get("owned_and_worn")
         decode(if type(v) == "string" then v else nil)
-        merge_mirror()
         return true
     end
     if gen == save_gen then
         return false
     end
     save_gen = gen
+    if why ~= nil then
+        log("this save's gloves could not be read (" .. tostring(why) .. ")")
+        notify("Your gloves couldn't be read from this save. Load it again before buying any.")
+    end
     decode(if type(payload) == "string" then payload else nil)
-    merge_mirror()
     return true
+end
+
+-- A new story ----------------------------------------------------------------------
+-- New Game reads no save, so the gloves of the story played (or loaded at
+-- start-up) before it would go into the new one. The story's first missions
+-- are only active at its start, long before a store can be reached: owning
+-- gloves then means they are the last story's, and they are let go.
+local story = {
+    START = { [0x5C26B547] = true, [0x92396B93] = true }, -- the two parts of the prologue
+    HOLD = 20, -- at most this long after a load before gloves go in the wardrobe
+    wait = 20, at = 0, hits = 0, starting = false, said = false,
+    off = vise.storage.get("story_start_off") == true,
+}
+
+-- After a load, or when the wardrobe was rebuilt: look before gloves go in.
+function story.again()
+    story.wait, story.at, story.hits, story.starting, story.said = story.HOLD, 1.5, 0, false, false
+    pcall(vise.native.call, "VISE::_FLOW_REFRESH", "->b")
+end
+
+-- About once a second. True when gloves of an earlier story were let go.
+function story.step(dt: number): boolean
+    if story.off then
+        story.wait = 0
+        return false
+    end
+    story.wait -= dt
+    story.at -= dt
+    if story.at > 0 then
+        return false
+    end
+    story.at = 1
+    local ok, n = pcall(vise.native.call, "VISE::_FLOW_ACTIVE_COUNT", "->u32")
+    if not ok or type(n) ~= "number" or n == 0 then
+        return false -- can't tell now (a mission, still loading, or a VISE without it)
+    end
+    local at_start, names = false, {}
+    for i = 0, math.min(n, 64) - 1 do
+        local nok, node = pcall(vise.native.call, "VISE::_FLOW_ACTIVE_NODE", "u32->u32", i)
+        if nok and type(node) == "number" then
+            at_start = at_start or story.START[node] == true
+            table.insert(names, string.format("%08X", node))
+        end
+    end
+    if not story.said then
+        story.said = true
+        log(string.format("story: %d active (%s)%s", n, table.concat(names, " "), if at_start then "; at its start" else ""))
+    end
+    if not at_start then
+        story.wait, story.hits, story.starting = 0, 0, false
+        return false
+    end
+    story.hits += 1
+    if story.hits < 2 then
+        return false
+    end
+    story.wait, story.starting = 0, true
+    if next(owned) == nil then
+        return false
+    end
+    vise.storage.set("before_new_story", encode()) -- a copy, should this ever be wrong
+    decode(nil)
+    save()
+    log("a new story: the last one's gloves stay with it")
+    return true
+end
+
+-- A purchase. In a store at "the start of the story" the sign can't be right
+-- for this game, so it is not used again: never take gloves on a wrong sign.
+function story.bought()
+    if story.starting and not story.off then
+        story.off = true
+        vise.storage.set("story_start_off", true)
+        log("story: a store was reached at the start of the story; new stories are not looked for any more")
+    end
 end
 
 -- Pinned spots (stores and wardrobes) ------------------------------------------
@@ -1230,6 +1272,7 @@ local function pick(m: Menu, row: number)
             later(m, row)
             return
         end
+        story.bought()
         owned[key] = true
         if native_mode == "native" then
             table.insert(extra_items, tonumber(g.item, 16) :: number) -- v2: into the game's wardrobe too
@@ -2395,6 +2438,9 @@ local function step_wardrobe(dt: number)
         wardrobe_lead = who
         wardrobe_dirty = true
     end
+    if wardrobe_dirty and story.wait > 0 then
+        return -- a load just now: first be sure these are this story's gloves
+    end
     if wardrobe_dirty then
         wardrobe_dirty = false
         table.clear(extra_items)
@@ -2434,6 +2480,7 @@ local function step_wardrobe(dt: number)
                 local ok, has = pcall(vise.wardrobe.has, probe :: number)
                 if ok and has == false then
                     log("gloves left the wardrobe (a load or checkpoint): putting them back")
+                    story.again()
                     wardrobe_dirty = true
                 end
             end
@@ -2543,6 +2590,7 @@ local function record_purchase(key: string, wear_now: boolean?): Glove?
         return nil
     end
     if not owned[key] then
+        story.bought()
         owned[key] = true
         local item = tonumber(g.item, 16) :: number
         if native_mode == "native" then
@@ -3215,6 +3263,24 @@ function home.report()
     end
 end
 
+-- Another save or story: outfits of gloves it does not own are let go.
+function home.forget()
+    local keep: { [string]: boolean } = {}
+    for k in owned do
+        keep[by_key[k].item] = true
+    end
+    local gone: { number } = {}
+    for item in home.reqs do
+        if not keep[string.format("%08X", item)] then
+            table.insert(gone, item)
+        end
+    end
+    for _, item in gone do
+        home.drop(item)
+    end
+    home.items, home.at = {}, 1
+end
+
 function home.step(dt: number)
     if not home.ok or lead == nil then
         return
@@ -3469,7 +3535,12 @@ vise.on_tick(function(dt: number)
         if ped == nil then
             return
         end
-        if read_save() then
+        local loaded_save = read_save()
+        if loaded_save then
+            story.again()
+        end
+        if story.step(dt) or loaded_save then
+            home.forget()
             misses = 0
             check_in = 0
             setup = nil -- a save was loaded: its wardrobe gets the gloves again
