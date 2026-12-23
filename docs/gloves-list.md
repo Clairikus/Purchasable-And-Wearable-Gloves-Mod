@@ -2,7 +2,7 @@
 
 Every pair the mod sells, by store. Prices come from the script.
 "Fits" is the lead whose hands the pair is cut for; the mod only offers each lead their own.
-Pairs with no name there come from other characters and are untested on Jason and Lucia.
+A, B and C are colours of the same type. The game's store menu sells one colour of each type for now.
 
 ## Thrift stores
 

@@ -26,10 +26,10 @@ ABOUT = """\
 Puts gloves in GTA VI's clothing stores. Buy them at the counter in the game's own store menu,
 then pick them in your wardrobe under Accessories > Gloves. Works for both Jason and Lucia.
 
-- 74 pairs in 125 colours: work, tactical, sports and dress gloves, hand wraps and more
+- 74 types of gloves (45 for Jason, 34 for Lucia, 5 of them fit both)
 - Each kind of store sells its own gloves
 - Uses the game's own menus, on keyboard and controller
-- Own as many as you like, saved with your story
+- Saves with your outfits and your story, with no limit on how many you own
 - Rob or shoot up a store and it won't sell you gloves for a while"""
 
 KNOWN = """\
