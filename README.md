@@ -4,7 +4,7 @@ Loads of people in GTA VI walk around wearing gloves, but Jason and Lucia can't 
 fixes that. Walk up to the counter in a clothing store, buy a pair, and it goes in your wardrobe
 with the rest of your clothes.
 
-![Lucia wearing gloves next to the BUY GLOVES prompt in a designer store](docs/images/main.jpg)
+![Purchasable and Wearable Gloves banner, with work gloves in the wardrobe and Lucia wearing yellow gloves](docs/images/banner.jpg)
 
 > **Heads up: this needs a VISE update that isn't out yet.** The mod relies on some changes to VISE
 > that are waiting in [this pull request](https://github.com/letilav0/VISE/pull/453). Until they're in
