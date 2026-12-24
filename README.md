@@ -6,10 +6,11 @@ with the rest of your clothes.
 
 ![Purchasable and Wearable Gloves banner, with work gloves in the wardrobe and Lucia wearing yellow gloves](docs/images/banner.jpg)
 
-> **Heads up: this needs a VISE update that isn't out yet.** The mod relies on some changes to VISE
-> that are waiting in [this pull request](https://github.com/letilav0/VISE/pull/453). Until they're in
-> a VISE release, the store menu and the wardrobe won't work properly on the normal version. I'll put
-> the version number here as soon as I know it.
+> **You need the latest VISE: 0.9.10 or newer.** It includes the changes this mod relies on, so
+> [update VISE](https://github.com/letilav0/VISE/releases/latest) first. On older versions the store
+> menu and the wardrobe won't work properly.
+
+**[Download the mod](https://github.com/Clairikus/Purchasable-And-Wearable-Gloves-Mod/releases/latest)**
 
 ## What it does
 
@@ -69,15 +70,16 @@ off.
 
 ## How to install
 
-You need GTA VI build **1.0.2.1** and the [VISE](https://github.com/letilav0/VISE) mod loader (see the
-heads up at the top about the version). I made and tested this with the VODKA runner.
+You need GTA VI build **1.0.2.1** and the [VISE](https://github.com/letilav0/VISE) mod loader,
+version **0.9.10 or newer**. I made this with the VODKA runner.
 
 1. **Back up your saves.** Always worth doing before you add a mod.
-2. **Install VISE** by following the steps on its page, if you don't have it already.
-3. **Download the mod.** Open [purchasable_gloves.luau](scripts/purchasable_gloves.luau) and click the
-   download button at the top right of the file.
-4. **Put it in your `scripts` folder.** For VODKA, press `Win + R`, paste `%LOCALAPPDATA%\VODKA\scripts`
-   and press Enter. Drop the file in there.
+2. **Install or update VISE** by following the steps on its
+   [release page](https://github.com/letilav0/VISE/releases/latest).
+3. **Download the mod.** Get `PurchasableWearableGloves-v1.0.zip` from the
+   [latest release](https://github.com/Clairikus/Purchasable-And-Wearable-Gloves-Mod/releases/latest) and unzip it.
+4. **Copy the `scripts` folder from the zip into your runner's folder.** For VODKA, press `Win + R`,
+   paste `%LOCALAPPDATA%\VODKA` and press Enter. If Windows asks about merging folders, say yes.
 5. **Start the game**, load your story and go to a clothing store.
 
 **Not sure it's working?** Open `vise.log` in the folder above `scripts` and search for
